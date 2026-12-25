@@ -9,10 +9,12 @@ import com.example.data.CapturedStream
 import com.example.data.CatalogAccessFilter
 import com.example.data.HlsManifestReport
 import com.example.data.InternetScannerService
+import com.example.data.LocalRestreamServer
 import com.example.data.OpenDirectorySources
 import com.example.data.PlayerTarget
 import com.example.data.PublicDirectorySource
 import com.example.data.RestreamChannel
+import com.example.data.RestreamServerState
 import com.example.data.ScanMode
 import com.example.data.ScanProgress
 import com.example.data.ScannedStreamItem
@@ -65,6 +67,9 @@ data class AppUiState(
     val verifyOnline: Boolean = false,
     val scanProgress: ScanProgress = ScanProgress(),
     val scanResults: List<ScannedStreamItem> = emptyList(),
+    val isBuildingSource: Boolean = false,
+    val sourceBuildStatus: String = "",
+    val catalogMetadataExport: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,7 +78,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dao = AppDatabase.getInstance(application).streamDao(),
     )
     private val internetScanner = InternetScannerService()
+    private val localServer = LocalRestreamServer()
     private var scanJob: Job? = null
+
+    val serverState: StateFlow<RestreamServerState> = localServer.state
 
     val channels: StateFlow<List<RestreamChannel>> = repository.channelsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -94,6 +102,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureSeedData()
         }
+        viewModelScope.launch {
+            repository.channelsFlow.collect { list ->
+                localServer.updateChannels(list)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        localServer.stop()
     }
 
     fun selectTab(tab: AppTab) {
@@ -668,6 +686,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     latencyMs = item.latencyMs,
                     httpCode = item.httpCode,
                     notes = "Capturado via Varredura Geral (${item.sourceLabel}).",
+                    tvgId = item.channelId,
+                    logoUrl = item.logoUrl,
+                    country = item.country,
                 )
             )
             showMessage("Salvo com código $code")
@@ -698,6 +719,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     latencyMs = item.latencyMs,
                     httpCode = item.httpCode,
                     notes = "Capturado via Varredura Geral (${item.sourceLabel}).",
+                    tvgId = item.channelId,
+                    logoUrl = item.logoUrl,
+                    country = item.country,
                 )
             }
             if (toInsert.isEmpty()) {
@@ -707,5 +731,207 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage("${toInsert.size} código(s) salvo(s) no Restream")
             }
         }
+    }
+
+    fun toggleRestreamServer() {
+        if (localServer.state.value.isRunning) {
+            localServer.stop()
+            showMessage("Servidor de fonte parado")
+        } else {
+            localServer.start().onSuccess {
+                showMessage("Fonte ativa em ${localServer.state.value.playlistUrl}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Falha ao iniciar servidor")
+            }
+        }
+    }
+
+    fun selectServerPort(port: Int) {
+        localServer.setPort(port)
+    }
+
+    fun refreshServerIp() {
+        localServer.refreshIp()
+        showMessage("IP local atualizado: ${localServer.state.value.localIp}")
+    }
+
+    fun createSourceFromCurrentScan() {
+        val state = _uiState.value
+        val sourceList = if (state.scanMode == ScanMode.TV_CATALOG && internetScanner.hasCachedCatalog()) {
+            internetScanner.getAllAvailableOpenFromCatalog(
+                countryCode = state.selectedCatalogCountry,
+                categoryId = state.selectedCatalogCategory,
+                keyword = state.scanQuery,
+            )
+        } else {
+            state.scanResults.filter { it.hasPublicStream && it.url.isNotEmpty() }
+        }
+        if (sourceList.isEmpty()) {
+            showMessage("Nenhum stream público aberto disponível para criar a fonte.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBuildingSource = true, sourceBuildStatus = "Criando fonte restream...") }
+            val existingUrls = channels.value.map { it.streamUrl }.toSet()
+            val toInsert = sourceList
+                .distinctBy { it.url }
+                .filter { it.url !in existingUrls }
+                .take(1500)
+                .map { item ->
+                    RestreamChannel(
+                        name = item.name,
+                        code = StreamUtils.generateRestreamCode(),
+                        streamUrl = item.url,
+                        category = item.category.substringBefore(',').trim().ifEmpty { "TV" },
+                        sourceHost = StreamUtils.extractHost(item.url),
+                        status = when {
+                            item.isOnline == true -> StreamStatus.ONLINE.name
+                            item.isOnline == false -> StreamStatus.OFFLINE.name
+                            else -> StreamStatus.UNKNOWN.name
+                        },
+                        latencyMs = item.latencyMs,
+                        httpCode = item.httpCode,
+                        notes = "Fonte Restream (${item.sourceLabel})",
+                        tvgId = item.channelId,
+                        logoUrl = item.logoUrl,
+                        country = item.country,
+                    )
+                }
+            if (toInsert.isNotEmpty()) {
+                repository.saveChannels(toInsert)
+            }
+            if (!localServer.state.value.isRunning) {
+                localServer.start()
+            }
+            _uiState.update {
+                it.copy(
+                    isBuildingSource = false,
+                    sourceBuildStatus = "Fonte pronta com ${toInsert.size} novo(s) canal(is) adicionado(s).",
+                    activeTab = AppTab.SOURCE,
+                )
+            }
+            showMessage("Fonte Restream criada e ativa!")
+        }
+    }
+
+    fun buildRestreamSourceFromCatalog(countryCode: String) {
+        if (_uiState.value.isBuildingSource) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBuildingSource = true,
+                    selectedCatalogCountry = countryCode,
+                    sourceBuildStatus = "Carregando catálogo global (abertos + fechados)...",
+                )
+            }
+            try {
+                if (!internetScanner.hasCachedCatalog()) {
+                    val (_, stats) = internetScanner.loadTvCatalog(
+                        forceRefresh = false,
+                        countryCode = countryCode,
+                        categoryId = "all",
+                        accessFilter = CatalogAccessFilter.ALL,
+                        keyword = "",
+                        onProgress = { progress ->
+                            _uiState.update { it.copy(sourceBuildStatus = progress.statusText) }
+                        },
+                    )
+                    _uiState.update { it.copy(catalogStats = stats) }
+                }
+                val openStreams = internetScanner.getAllAvailableOpenFromCatalog(
+                    countryCode = countryCode,
+                    categoryId = "all",
+                    keyword = "",
+                )
+                val existingUrls = channels.value.map { it.streamUrl }.toSet()
+                val toInsert = openStreams
+                    .distinctBy { it.url }
+                    .filter { it.url !in existingUrls }
+                    .take(2000)
+                    .map { item ->
+                        RestreamChannel(
+                            name = item.name,
+                            code = StreamUtils.generateRestreamCode(),
+                            streamUrl = item.url,
+                            category = item.category.substringBefore(',').trim().ifEmpty { "TV" },
+                            sourceHost = StreamUtils.extractHost(item.url),
+                            status = StreamStatus.UNKNOWN.name,
+                            notes = "Fonte Restream global (${item.country})",
+                            tvgId = item.channelId,
+                            logoUrl = item.logoUrl,
+                            country = item.country,
+                        )
+                    }
+                if (toInsert.isNotEmpty()) {
+                    repository.saveChannels(toInsert)
+                }
+                if (!localServer.state.value.isRunning) {
+                    localServer.start()
+                }
+                val summary = if (toInsert.isEmpty()) {
+                    "Todos os ${openStreams.size} canais abertos de $countryCode já estão na fonte."
+                } else {
+                    "Fonte criada! +${toInsert.size} canais abertos ($countryCode) adicionados."
+                }
+                _uiState.update {
+                    it.copy(
+                        isBuildingSource = false,
+                        sourceBuildStatus = summary,
+                    )
+                }
+                showMessage(summary)
+            } catch (err: Exception) {
+                val msg = err.localizedMessage ?: "Erro ao gerar fonte"
+                _uiState.update { it.copy(isBuildingSource = false, sourceBuildStatus = "Erro: $msg") }
+                showMessage(msg)
+            }
+        }
+    }
+
+    fun exportFullCatalogMetadata(countryCode: String) {
+        if (_uiState.value.isBuildingSource) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBuildingSource = true,
+                    sourceBuildStatus = "Preparando exportação de metadados (abertos + fechados)...",
+                )
+            }
+            try {
+                if (!internetScanner.hasCachedCatalog()) {
+                    val (_, stats) = internetScanner.loadTvCatalog(
+                        forceRefresh = false,
+                        countryCode = countryCode,
+                        categoryId = "all",
+                        accessFilter = CatalogAccessFilter.ALL,
+                        keyword = "",
+                        onProgress = { progress ->
+                            _uiState.update { it.copy(sourceBuildStatus = progress.statusText) }
+                        },
+                    )
+                    _uiState.update { it.copy(catalogStats = stats) }
+                }
+                val json = internetScanner.buildFullCatalogMetadataJson(
+                    countryCode = countryCode,
+                    categoryId = "all",
+                    keyword = "",
+                )
+                _uiState.update {
+                    it.copy(
+                        isBuildingSource = false,
+                        sourceBuildStatus = "Metadados prontos para copiar ou compartilhar.",
+                        catalogMetadataExport = json,
+                    )
+                }
+            } catch (err: Exception) {
+                val msg = err.localizedMessage ?: "Falha ao exportar metadados"
+                _uiState.update { it.copy(isBuildingSource = false, sourceBuildStatus = "Erro: $msg") }
+                showMessage(msg)
+            }
+        }
+    }
+
+    fun dismissCatalogMetadataExport() {
+        _uiState.update { it.copy(catalogMetadataExport = null) }
     }
 }

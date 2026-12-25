@@ -143,6 +143,7 @@ fun CaptureScreen(
     onProbeScannedStream: (ScannedStreamItem) -> Unit,
     onSaveScannedItem: (ScannedStreamItem) -> Unit,
     onSaveAllScannedResults: () -> Unit,
+    onCreateSourceFromScan: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -476,6 +477,7 @@ fun CaptureScreen(
                 },
                 onSaveStream = onSaveScannedItem,
                 onSaveAllResults = onSaveAllScannedResults,
+                onCreateSourceFromScan = onCreateSourceFromScan,
                 onShowMessage = onShowMessage,
             )
         } else {

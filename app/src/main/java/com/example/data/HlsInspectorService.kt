@@ -169,9 +169,29 @@ object StreamUtils {
             channels.forEach { ch ->
                 val safeGroup = ch.category.replace("\"", "'")
                 val safeCode = ch.code.replace("\"", "'")
-                val safeName = ch.name.replace(",", " ")
-                appendLine("""#EXTINF:-1 tvg-id="$safeCode" group-title="$safeGroup",$safeName [$safeCode]""")
+                val safeTvgId = ch.tvgId.ifEmpty { ch.code }.replace("\"", "'")
+                val safeName = ch.name.replace(",", " ").replace("\"", "'")
+                val logoAttr = if (ch.logoUrl.isNotEmpty()) """ tvg-logo="${ch.logoUrl.replace("\"", "")}"""" else ""
+                val countryAttr = if (ch.country.isNotEmpty()) """ tvg-country="${ch.country}"""" else ""
+                appendLine("""#EXTINF:-1 tvg-id="$safeTvgId" tvg-name="$safeName"$logoAttr$countryAttr group-title="$safeGroup",$safeName [$safeCode]""")
                 appendLine(ch.streamUrl)
+            }
+        }.trimEnd()
+    }
+
+    fun buildM3uExportWithBase(channels: List<RestreamChannel>, baseUrl: String): String {
+        val cleanBase = baseUrl.trimEnd('/')
+        return buildString {
+            appendLine("#EXTM3U")
+            channels.forEach { ch ->
+                val safeGroup = ch.category.replace("\"", "'")
+                val safeCode = ch.code.replace("\"", "'")
+                val safeTvgId = ch.tvgId.ifEmpty { ch.code }.replace("\"", "'")
+                val safeName = ch.name.replace(",", " ").replace("\"", "'")
+                val logoAttr = if (ch.logoUrl.isNotEmpty()) """ tvg-logo="${ch.logoUrl.replace("\"", "")}"""" else ""
+                val countryAttr = if (ch.country.isNotEmpty()) """ tvg-country="${ch.country}"""" else ""
+                appendLine("""#EXTINF:-1 tvg-id="$safeTvgId" tvg-name="$safeName"$logoAttr$countryAttr group-title="$safeGroup",$safeName [$safeCode]""")
+                appendLine("$cleanBase/r/${ch.code.uppercase()}")
             }
         }.trimEnd()
     }
@@ -185,13 +205,15 @@ object StreamUtils {
             channels.forEachIndexed { idx, ch ->
                 val comma = if (idx < channels.lastIndex) "," else ""
                 appendLine(
-                    """    {"code":"${escapeJson(ch.code)}","name":"${escapeJson(ch.name)}","category":"${escapeJson(ch.category)}","url":"${escapeJson(ch.streamUrl)}","status":"${ch.status}"}$comma"""
+                    """    {"code":"${escapeJson(ch.code)}","tvgId":"${escapeJson(ch.tvgId)}","name":"${escapeJson(ch.name)}","category":"${escapeJson(ch.category)}","country":"${escapeJson(ch.country)}","logo":"${escapeJson(ch.logoUrl)}","url":"${escapeJson(ch.streamUrl)}","status":"${ch.status}"}$comma"""
                 )
             }
             appendLine("  ]")
             append("}")
         }
     }
+
+    fun escapeJsonValue(value: String): String = escapeJson(value)
 
     private fun escapeJson(value: String): String =
         value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")

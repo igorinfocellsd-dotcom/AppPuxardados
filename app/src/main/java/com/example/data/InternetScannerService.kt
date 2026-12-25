@@ -234,6 +234,54 @@ class InternetScannerService {
         return filtered.take(maxResults) to stats
     }
 
+    fun getAllAvailableOpenFromCatalog(
+        countryCode: String,
+        categoryId: String,
+        keyword: String,
+    ): List<ScannedStreamItem> {
+        val full = cachedCatalog ?: return emptyList()
+        return filterTvCatalog(
+            catalog = full,
+            countryCode = countryCode,
+            categoryId = categoryId,
+            accessFilter = CatalogAccessFilter.OPEN_WITH_STREAM,
+            keyword = keyword,
+        )
+    }
+
+    fun buildFullCatalogMetadataJson(
+        countryCode: String,
+        categoryId: String,
+        keyword: String,
+    ): String {
+        val full = cachedCatalog ?: return ""
+        val filtered = filterTvCatalog(
+            catalog = full,
+            countryCode = countryCode,
+            categoryId = categoryId,
+            accessFilter = CatalogAccessFilter.ALL,
+            keyword = keyword,
+        )
+        return buildString {
+            appendLine("{")
+            appendLine("""  "source": "StreamPulse / iptv-org public catalog",""")
+            appendLine("""  "country": "$countryCode",""")
+            appendLine("""  "totalChannels": ${filtered.size},""")
+            appendLine("""  "withPublicStream": ${filtered.count { it.hasPublicStream }},""")
+            appendLine("""  "catalogOnlyOrClosed": ${filtered.count { !it.hasPublicStream }},""")
+            appendLine("""  "channels": [""")
+            filtered.forEachIndexed { idx, ch ->
+                val comma = if (idx < filtered.lastIndex) "," else ""
+                val e = StreamUtils::escapeJsonValue
+                appendLine(
+                    """    {"id":"${e(ch.channelId)}","name":"${e(ch.name)}","country":"${e(ch.country)}","network":"${e(ch.network)}","owners":"${e(ch.owners)}","categories":"${e(ch.category)}","logo":"${e(ch.logoUrl)}","website":"${e(ch.website)}","closed":"${e(ch.closedDate)}","hasPublicStream":${ch.hasPublicStream},"streamUrl":"${e(ch.url)}","quality":"${e(ch.quality)}"}$comma"""
+                )
+            }
+            appendLine("  ]")
+            append("}")
+        }
+    }
+
     private fun filterTvCatalog(
         catalog: List<ScannedStreamItem>,
         countryCode: String,

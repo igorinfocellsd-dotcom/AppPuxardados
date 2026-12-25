@@ -6,6 +6,7 @@ import androidx.room.PrimaryKey
 enum class AppTab(val label: String) {
     DASHBOARD("Painel"),
     CAPTURE("Capturar"),
+    SOURCE("Fonte"),
     CODES("Códigos"),
     INSPECTOR("Inspetor"),
 }
@@ -41,6 +42,9 @@ data class RestreamChannel(
     val notes: String = "",
     val isFavorite: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+    val tvgId: String = "",
+    val logoUrl: String = "",
+    val country: String = "",
 ) {
     fun statusEnum(): StreamStatus =
         runCatching { StreamStatus.valueOf(status) }.getOrDefault(StreamStatus.UNKNOWN)

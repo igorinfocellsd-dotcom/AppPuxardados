@@ -14,25 +14,40 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +64,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppTab
 import com.example.data.RestreamChannel
 import com.example.ui.MainViewModel
+import com.example.ui.components.copyToClipboard
+import com.example.ui.components.shareText
 import com.example.ui.screens.CaptureScreen
 import com.example.ui.screens.CodesScreen
 import com.example.ui.screens.DashboardScreen
@@ -56,6 +74,8 @@ import com.example.ui.screens.ImportM3uDialog
 import com.example.ui.screens.InspectorScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.RestreamChannelDialog
+import com.example.ui.screens.RestreamSourceScreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StreamPulseTheme
 
 class MainActivity : ComponentActivity() {
@@ -83,15 +103,18 @@ private data class NavDestination(
 private val navDestinations = listOf(
     NavDestination(AppTab.DASHBOARD, Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
     NavDestination(AppTab.CAPTURE, Icons.Filled.Public, Icons.Outlined.Public, "nav_capture"),
+    NavDestination(AppTab.SOURCE, Icons.Filled.Hub, Icons.Outlined.Hub, "nav_source"),
     NavDestination(AppTab.CODES, Icons.Filled.Code, Icons.Outlined.Code, "nav_codes"),
     NavDestination(AppTab.INSPECTOR, Icons.Filled.Radar, Icons.Outlined.Radar, "nav_inspector"),
 )
 
 @Composable
 private fun StreamPulseApp(viewModel: MainViewModel) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val capturedHistory by viewModel.capturedHistory.collectAsStateWithLifecycle()
+    val serverState by viewModel.serverState.collectAsStateWithLifecycle()
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
     val desktopUa by viewModel.desktopUa.collectAsStateWithLifecycle()
 
@@ -268,6 +291,26 @@ private fun StreamPulseApp(viewModel: MainViewModel) {
                             onProbeScannedStream = viewModel::probeScannedStream,
                             onSaveScannedItem = viewModel::saveScannedItem,
                             onSaveAllScannedResults = viewModel::saveAllScannedResults,
+                            onCreateSourceFromScan = viewModel::createSourceFromCurrentScan,
+                            onShowMessage = viewModel::showMessage,
+                        )
+
+                        AppTab.SOURCE -> RestreamSourceScreen(
+                            serverState = serverState,
+                            channels = channels,
+                            selectedCountry = uiState.selectedCatalogCountry,
+                            catalogStats = uiState.catalogStats,
+                            isBuildingSource = uiState.isBuildingSource,
+                            buildStatusText = uiState.sourceBuildStatus,
+                            onToggleServer = viewModel::toggleRestreamServer,
+                            onSelectPort = viewModel::selectServerPort,
+                            onRefreshIp = viewModel::refreshServerIp,
+                            onCountrySelect = viewModel::selectCatalogCountry,
+                            onBuildSourceFromCatalog = viewModel::buildRestreamSourceFromCatalog,
+                            onExportAllCatalogMetadata = viewModel::exportFullCatalogMetadata,
+                            onPlayChannel = { ch ->
+                                viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
+                            },
                             onShowMessage = viewModel::showMessage,
                         )
 
@@ -350,6 +393,62 @@ private fun StreamPulseApp(viewModel: MainViewModel) {
             jsonText = viewModel.buildJsonExportText(),
             onDismiss = { showExportDialog = false },
             onShowMessage = viewModel::showMessage,
+        )
+    }
+
+    val metadataExport = uiState.catalogMetadataExport
+    if (metadataExport != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCatalogMetadataExport,
+            title = { Text("Catálogo Completo (Abertos + Fechados)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                    ) {
+                        Text(
+                            text = metadataExport.take(12000),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            modifier = Modifier
+                                .padding(12.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                copyToClipboard(context, "Catálogo TV JSON", metadataExport)
+                                viewModel.showMessage("JSON completo copiado")
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Copiar")
+                        }
+                        Button(
+                            onClick = {
+                                shareText(context, "Catálogo TV StreamPulse JSON", metadataExport)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Enviar")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissCatalogMetadataExport) {
+                    Text("Fechar")
+                }
+            },
         )
     }
 }

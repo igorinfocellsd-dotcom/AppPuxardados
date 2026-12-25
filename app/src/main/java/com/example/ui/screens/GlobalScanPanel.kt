@@ -103,6 +103,7 @@ fun GlobalScanPanel(
     onOpenWebsite: (String) -> Unit,
     onSaveStream: (ScannedStreamItem) -> Unit,
     onSaveAllResults: () -> Unit,
+    onCreateSourceFromScan: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -452,28 +453,45 @@ fun GlobalScanPanel(
 
             if (scanResults.isNotEmpty()) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Exibindo ${scanResults.size} canal(is)",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         if (saveableCount > 0) {
-                            OutlinedButton(
-                                onClick = onSaveAllResults,
-                                modifier = Modifier.testTag("global_scan_save_all"),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SaveAlt,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.size(6.dp))
-                                Text("Salvar Abertos ($saveableCount)")
+                                OutlinedButton(
+                                    onClick = onSaveAllResults,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("global_scan_save_all"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SaveAlt,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Salvar ($saveableCount)", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = onCreateSourceFromScan,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("global_scan_create_source"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Radar,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Criar Fonte", maxLines = 1)
+                                }
                             }
                         }
                     }
