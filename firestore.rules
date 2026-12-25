@@ -1,0 +1,178 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidCloudSource(data) {
+      let allowedKeys = [
+        'userId',
+        'name',
+        'code',
+        'country',
+        'category',
+        'status',
+        'channelCount',
+        'openStreamCount',
+        'catalogMetaCount',
+        'description',
+        'includeClosedMeta',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && isValidString(data.userId, 1, 128)
+        && data.userId == request.auth.uid
+        && isValidString(data.name, 1, 80)
+        && isValidString(data.code, 3, 24)
+        && isValidString(data.country, 0, 16)
+        && isValidString(data.category, 0, 40)
+        && data.status in ['ACTIVE', 'PAUSED']
+        && data.channelCount is int && data.channelCount >= 0 && data.channelCount <= 50000
+        && data.openStreamCount is int && data.openStreamCount >= 0 && data.openStreamCount <= 50000
+        && data.catalogMetaCount is int && data.catalogMetaCount >= 0 && data.catalogMetaCount <= 50000
+        && isValidString(data.description, 0, 300)
+        && data.includeClosedMeta is bool
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudSourceChannel(data, sourceId) {
+      let allowedKeys = [
+        'userId',
+        'sourceId',
+        'name',
+        'code',
+        'streamUrl',
+        'category',
+        'country',
+        'tvgId',
+        'logoUrl',
+        'network',
+        'website',
+        'quality',
+        'status',
+        'hasStream',
+        'latencyMs',
+        'httpCode',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && isValidString(data.userId, 1, 128)
+        && data.userId == request.auth.uid
+        && isValidString(data.sourceId, 1, 128)
+        && data.sourceId == sourceId
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.code, 3, 24)
+        && isValidString(data.streamUrl, 0, 1200)
+        && data.hasStream is bool
+        && (
+          (data.hasStream == true && data.streamUrl.matches('^https?://.+'))
+          || (data.hasStream == false && data.streamUrl.size() == 0)
+        )
+        && isValidString(data.category, 0, 60)
+        && isValidString(data.country, 0, 16)
+        && isValidString(data.tvgId, 0, 120)
+        && isValidString(data.logoUrl, 0, 600)
+        && isValidString(data.network, 0, 120)
+        && isValidString(data.website, 0, 500)
+        && isValidString(data.quality, 0, 40)
+        && data.status in ['ONLINE', 'OFFLINE', 'ENCRYPTED', 'UNKNOWN', 'CATALOG', 'ERROR']
+        && data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 600000
+        && data.httpCode is int && data.httpCode >= 0 && data.httpCode <= 999
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/cloud_sources/{sourceId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(sourceId);
+      allow create: if isOwner(userId)
+        && isValidId(sourceId)
+        && isValidCloudSource(incoming())
+        && incoming().userId == userId;
+      allow update: if isOwner(userId)
+        && isValidId(sourceId)
+        && isValidCloudSource(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name',
+          'code',
+          'country',
+          'category',
+          'status',
+          'channelCount',
+          'openStreamCount',
+          'catalogMetaCount',
+          'description',
+          'includeClosedMeta',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(sourceId);
+
+      match /channels/{channelId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(sourceId) && isValidId(channelId);
+        allow create: if isOwner(userId)
+          && isValidId(sourceId)
+          && isValidId(channelId)
+          && isValidCloudSourceChannel(incoming(), sourceId)
+          && incoming().userId == userId;
+        allow update: if isOwner(userId)
+          && isValidId(sourceId)
+          && isValidId(channelId)
+          && isValidCloudSourceChannel(incoming(), sourceId)
+          && incoming().userId == existing().userId
+          && incoming().sourceId == existing().sourceId
+          && incoming().createdAt == existing().createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name',
+            'code',
+            'streamUrl',
+            'category',
+            'country',
+            'tvgId',
+            'logoUrl',
+            'network',
+            'website',
+            'quality',
+            'status',
+            'hasStream',
+            'latencyMs',
+            'httpCode',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(sourceId) && isValidId(channelId);
+      }
+    }
+  }
+}

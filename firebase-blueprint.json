@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "CloudSource": {
+      "title": "Cloud Restream Source",
+      "description": "A separate, named cloud-active restream source owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Display name of the source (1..80 chars)." },
+        "code": { "type": "string", "description": "Unique source code e.g. SRC-ABCD (3..24 chars)." },
+        "country": { "type": "string", "description": "Country filter code e.g. BR, PT, ALL (0..16 chars)." },
+        "category": { "type": "string", "description": "Category scope e.g. all, news, TV (0..40 chars)." },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED"], "description": "Cloud activation state." },
+        "channelCount": { "type": "integer", "description": "Total channels stored in this source." },
+        "openStreamCount": { "type": "integer", "description": "Number of channels with playable public stream URLs." },
+        "catalogMetaCount": { "type": "integer", "description": "Number of closed/catalog-only metadata records." },
+        "description": { "type": "string", "description": "Optional summary notes (0..300 chars)." },
+        "includeClosedMeta": { "type": "boolean", "description": "Whether closed-channel catalog metadata is included." },
+        "createdAt": { "type": "timestamp", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "timestamp", "description": "Last update server timestamp." }
+      },
+      "required": [
+        "userId",
+        "name",
+        "code",
+        "country",
+        "category",
+        "status",
+        "channelCount",
+        "openStreamCount",
+        "catalogMetaCount",
+        "description",
+        "includeClosedMeta",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSourceChannel": {
+      "title": "Cloud Source Channel",
+      "description": "A channel entry belonging to a specific CloudSource (open stream URL or closed-channel catalog metadata).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "sourceId": { "type": "string", "description": "Parent CloudSource document ID." },
+        "name": { "type": "string", "description": "Channel display name (1..120 chars)." },
+        "code": { "type": "string", "description": "Channel restream code e.g. RST-XXXX (3..24 chars)." },
+        "streamUrl": { "type": "string", "description": "Public HLS/M3U8 URL or empty for catalog-only metadata (0..1200 chars)." },
+        "category": { "type": "string", "description": "Channel category (0..60 chars)." },
+        "country": { "type": "string", "description": "ISO country code (0..16 chars)." },
+        "tvgId": { "type": "string", "description": "EPG/iptv-org channel ID (0..120 chars)." },
+        "logoUrl": { "type": "string", "description": "Channel logo image URL (0..600 chars)." },
+        "network": { "type": "string", "description": "Broadcast network or owner group (0..120 chars)." },
+        "website": { "type": "string", "description": "Official channel website (0..500 chars)." },
+        "quality": { "type": "string", "description": "Reported stream quality e.g. 1080p (0..40 chars)." },
+        "status": {
+          "type": "string",
+          "enum": ["ONLINE", "OFFLINE", "ENCRYPTED", "UNKNOWN", "CATALOG", "ERROR"],
+          "description": "Channel signal state."
+        },
+        "hasStream": { "type": "boolean", "description": "True when streamUrl holds a valid public HTTP(S) stream URL." },
+        "latencyMs": { "type": "integer", "description": "Last measured HTTP latency in milliseconds." },
+        "httpCode": { "type": "integer", "description": "Last measured HTTP status code." },
+        "createdAt": { "type": "timestamp", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "timestamp", "description": "Last update server timestamp." }
+      },
+      "required": [
+        "userId",
+        "sourceId",
+        "name",
+        "code",
+        "streamUrl",
+        "category",
+        "country",
+        "tvgId",
+        "logoUrl",
+        "network",
+        "website",
+        "quality",
+        "status",
+        "hasStream",
+        "latencyMs",
+        "httpCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cloud_sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/CloudSource" },
+      "description": "User-owned cloud restream sources."
+    },
+    "/users/{userId}/cloud_sources/{sourceId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/CloudSourceChannel" },
+      "description": "Channels belonging to a specific cloud restream source."
+    }
+  }
+}

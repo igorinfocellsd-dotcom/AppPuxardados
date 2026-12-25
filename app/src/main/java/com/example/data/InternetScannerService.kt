@@ -249,6 +249,22 @@ class InternetScannerService {
         )
     }
 
+    fun getAllFromCatalog(
+        countryCode: String,
+        categoryId: String,
+        includeClosedMeta: Boolean,
+        keyword: String,
+    ): List<ScannedStreamItem> {
+        val full = cachedCatalog ?: return emptyList()
+        return filterTvCatalog(
+            catalog = full,
+            countryCode = countryCode,
+            categoryId = categoryId,
+            accessFilter = if (includeClosedMeta) CatalogAccessFilter.ALL else CatalogAccessFilter.OPEN_WITH_STREAM,
+            keyword = keyword,
+        )
+    }
+
     fun buildFullCatalogMetadataJson(
         countryCode: String,
         categoryId: String,

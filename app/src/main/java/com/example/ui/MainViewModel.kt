@@ -1,20 +1,23 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.data.AppDatabase
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AppTab
 import com.example.data.CapturedStream
 import com.example.data.CatalogAccessFilter
+import com.example.data.CloudChannelStatus
+import com.example.data.CloudSource
+import com.example.data.CloudSourceChannel
+import com.example.data.CloudSourceRepository
 import com.example.data.HlsManifestReport
 import com.example.data.InternetScannerService
-import com.example.data.LocalRestreamServer
 import com.example.data.OpenDirectorySources
 import com.example.data.PlayerTarget
 import com.example.data.PublicDirectorySource
 import com.example.data.RestreamChannel
-import com.example.data.RestreamServerState
 import com.example.data.ScanMode
 import com.example.data.ScanProgress
 import com.example.data.ScannedStreamItem
@@ -23,11 +26,16 @@ import com.example.data.StreamStatus
 import com.example.data.StreamUtils
 import com.example.data.TvCatalogStats
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,6 +54,7 @@ data class AppUiState(
     val searchQuery: String = "",
     val selectedCategory: String = "Todos",
     val checkingChannelIds: Set<Long> = emptySet(),
+    val checkingCloudChannelIds: Set<String> = emptySet(),
     val isCheckingAll: Boolean = false,
     val inspectorUrl: String = "",
     val inspectorLoading: Boolean = false,
@@ -70,18 +79,24 @@ data class AppUiState(
     val isBuildingSource: Boolean = false,
     val sourceBuildStatus: String = "",
     val catalogMetadataExport: String? = null,
+    val selectedSourceId: String? = null,
+    val isLoadingSources: Boolean = true,
+    val isLoadingSourceChannels: Boolean = false,
+    val showCreateSourceDialog: Boolean = false,
+    val defaultUseCurrentScanForDialog: Boolean = false,
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = StreamRepository(
-        context = application,
-        dao = AppDatabase.getInstance(application).streamDao(),
-    )
-    private val internetScanner = InternetScannerService()
-    private val localServer = LocalRestreamServer()
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainViewModel(
+    private val repository: StreamRepository,
+    private val cloudRepository: CloudSourceRepository,
+    private val internetScanner: InternetScannerService,
+) : ViewModel() {
+
     private var scanJob: Job? = null
 
-    val serverState: StateFlow<RestreamServerState> = localServer.state
+    private val _uiState = MutableStateFlow(AppUiState())
+    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     val channels: StateFlow<List<RestreamChannel>> = repository.channelsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -95,23 +110,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val desktopUa: StateFlow<Boolean> = repository.desktopUaFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    private val _uiState = MutableStateFlow(AppUiState())
-    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+    val cloudSources: StateFlow<List<CloudSource>> = cloudRepository.observeSources()
+        .onEach { _uiState.update { s -> s.copy(isLoadingSources = false) } }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            _uiState.update { s ->
+                s.copy(
+                    isLoadingSources = false,
+                    snackbarMessage = "Erro ao sincronizar fontes na nuvem: ${e.localizedMessage ?: "falha"}",
+                )
+            }
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val selectedSourceIdFlow = MutableStateFlow<String?>(null)
+
+    val selectedSourceChannels: StateFlow<List<CloudSourceChannel>> = selectedSourceIdFlow
+        .flatMapLatest { sourceId ->
+            if (sourceId.isNullOrBlank()) {
+                _uiState.update { it.copy(isLoadingSourceChannels = false) }
+                flowOf(emptyList())
+            } else {
+                _uiState.update { it.copy(isLoadingSourceChannels = true) }
+                cloudRepository.observeSourceChannels(sourceId)
+                    .onEach { _uiState.update { s -> s.copy(isLoadingSourceChannels = false) } }
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        _uiState.update { s ->
+                            s.copy(
+                                isLoadingSourceChannels = false,
+                                snackbarMessage = "Erro ao carregar canais da fonte: ${e.localizedMessage ?: "falha"}",
+                            )
+                        }
+                        emit(emptyList())
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         viewModelScope.launch {
             repository.ensureSeedData()
         }
-        viewModelScope.launch {
-            repository.channelsFlow.collect { list ->
-                localServer.updateChannels(list)
-            }
-        }
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        localServer.stop()
     }
 
     fun selectTab(tab: AppTab) {
@@ -119,9 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleTheme() {
-        viewModelScope.launch {
-            repository.setDarkTheme(!darkTheme.value)
-        }
+        viewModelScope.launch { repository.setDarkTheme(!darkTheme.value) }
     }
 
     fun toggleDesktopUa() {
@@ -139,13 +178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedCategory = category) }
     }
 
-    fun openPlayer(
-        title: String,
-        url: String,
-        code: String = "",
-        category: String = "",
-        isLive: Boolean = false,
-    ) {
+    fun openPlayer(title: String, url: String, code: String = "", category: String = "", isLive: Boolean = false) {
         _uiState.update {
             it.copy(
                 playerTarget = PlayerTarget(
@@ -178,6 +211,187 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun consumeMessage() {
         _uiState.update { it.copy(snackbarMessage = null) }
     }
+
+    // ---- Cloud Sources Actions ----
+
+    fun openCreateSourceDialog(useCurrentScanDefault: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                showCreateSourceDialog = true,
+                defaultUseCurrentScanForDialog = useCurrentScanDefault && it.scanResults.isNotEmpty(),
+                sourceBuildStatus = "",
+            )
+        }
+    }
+
+    fun dismissCreateSourceDialog() {
+        if (!_uiState.value.isBuildingSource) {
+            _uiState.update { it.copy(showCreateSourceDialog = false) }
+        }
+    }
+
+    fun selectCloudSource(source: CloudSource?) {
+        val id = source?.id
+        selectedSourceIdFlow.value = id
+        _uiState.update { it.copy(selectedSourceId = id) }
+    }
+
+    fun createSeparateCloudSource(
+        name: String,
+        country: String,
+        category: String,
+        description: String,
+        includeClosedMeta: Boolean,
+        useCurrentScan: Boolean,
+        maxChannels: Int,
+    ) {
+        if (_uiState.value.isBuildingSource) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBuildingSource = true,
+                    sourceBuildStatus = "Preparando canais para a nuvem...",
+                )
+            }
+            try {
+                val itemsToSave = if (useCurrentScan && _uiState.value.scanResults.isNotEmpty()) {
+                    _uiState.value.scanResults
+                } else {
+                    if (!internetScanner.hasCachedCatalog()) {
+                        val (_, stats) = internetScanner.loadTvCatalog(
+                            forceRefresh = false,
+                            countryCode = country,
+                            categoryId = category,
+                            accessFilter = if (includeClosedMeta) CatalogAccessFilter.ALL else CatalogAccessFilter.OPEN_WITH_STREAM,
+                            keyword = "",
+                            onProgress = { p -> _uiState.update { s -> s.copy(sourceBuildStatus = p.statusText) } },
+                        )
+                        _uiState.update { it.copy(catalogStats = stats) }
+                    }
+                    internetScanner.getAllFromCatalog(
+                        countryCode = country,
+                        categoryId = category,
+                        includeClosedMeta = includeClosedMeta,
+                        keyword = "",
+                    )
+                }
+
+                val filtered = itemsToSave.filter { includeClosedMeta || (it.hasPublicStream && it.url.isNotBlank()) }
+                if (filtered.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isBuildingSource = false,
+                            sourceBuildStatus = "Nenhum canal disponível encontrado para este filtro.",
+                        )
+                    }
+                    showMessage("Nenhum canal encontrado para criar a fonte.")
+                    return@launch
+                }
+
+                val result = cloudRepository.createSourceWithChannels(
+                    name = name,
+                    country = country,
+                    category = category,
+                    description = description,
+                    includeClosedMeta = includeClosedMeta,
+                    items = filtered,
+                    maxChannels = maxChannels,
+                    onProgress = { text -> _uiState.update { it.copy(sourceBuildStatus = text) } },
+                )
+
+                result.onSuccess { created ->
+                    selectedSourceIdFlow.value = created.id
+                    _uiState.update {
+                        it.copy(
+                            isBuildingSource = false,
+                            showCreateSourceDialog = false,
+                            sourceBuildStatus = "Fonte ${created.code} ativa na nuvem com ${created.channelCount} canais.",
+                            activeTab = AppTab.SOURCE,
+                            selectedSourceId = created.id,
+                        )
+                    }
+                    showMessage("Fonte \"${created.name}\" (${created.code}) criada na nuvem!")
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Falha ao salvar fonte na nuvem."
+                    _uiState.update { it.copy(isBuildingSource = false, sourceBuildStatus = "Erro: $msg") }
+                    showMessage(msg)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
+                val msg = err.localizedMessage ?: "Erro ao gerar fonte na nuvem."
+                _uiState.update { it.copy(isBuildingSource = false, sourceBuildStatus = "Erro: $msg") }
+                showMessage(msg)
+            }
+        }
+    }
+
+    fun toggleCloudSourceStatus(source: CloudSource) {
+        viewModelScope.launch {
+            cloudRepository.toggleSourceStatus(source)
+                .onSuccess { next ->
+                    showMessage("${source.code}: ${next.label}")
+                }
+                .onFailure { err ->
+                    showMessage("Erro ao atualizar status: ${err.localizedMessage ?: "falha"}")
+                }
+        }
+    }
+
+    fun renameCloudSource(source: CloudSource, newName: String, newDescription: String) {
+        viewModelScope.launch {
+            cloudRepository.renameSource(source, newName, newDescription)
+                .onSuccess { showMessage("Fonte ${source.code} atualizada") }
+                .onFailure { err -> showMessage("Erro: ${err.localizedMessage ?: "falha"}") }
+        }
+    }
+
+    fun deleteCloudSource(source: CloudSource) {
+        viewModelScope.launch {
+            cloudRepository.deleteSource(source.id)
+                .onSuccess {
+                    if (_uiState.value.selectedSourceId == source.id) {
+                        selectedSourceIdFlow.value = null
+                        _uiState.update { it.copy(selectedSourceId = null) }
+                    }
+                    showMessage("Fonte ${source.code} removida da nuvem")
+                }
+                .onFailure { err -> showMessage("Erro ao excluir: ${err.localizedMessage ?: "falha"}") }
+        }
+    }
+
+    fun deleteCloudChannel(source: CloudSource, channel: CloudSourceChannel) {
+        viewModelScope.launch {
+            cloudRepository.deleteChannel(source, channel)
+                .onSuccess { showMessage("Canal ${channel.code} removido") }
+                .onFailure { err -> showMessage("Erro: ${err.localizedMessage ?: "falha"}") }
+        }
+    }
+
+    fun probeCloudChannel(source: CloudSource, channel: CloudSourceChannel) {
+        if (!channel.hasStream || channel.id in _uiState.value.checkingCloudChannelIds) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(checkingCloudChannelIds = it.checkingCloudChannelIds + channel.id) }
+            val report = repository.inspectManifest(channel.streamUrl)
+            val status = when {
+                report.httpCode == 0 || report.httpCode >= 400 -> CloudChannelStatus.OFFLINE
+                report.isEncrypted -> CloudChannelStatus.ENCRYPTED
+                report.isValidHls -> CloudChannelStatus.ONLINE
+                else -> CloudChannelStatus.ERROR
+            }
+            cloudRepository.updateChannelStatus(
+                sourceId = source.id,
+                channelId = channel.id,
+                status = status,
+                latencyMs = report.latencyMs,
+                httpCode = report.httpCode,
+            )
+            _uiState.update { it.copy(checkingCloudChannelIds = it.checkingCloudChannelIds - channel.id) }
+            showMessage("${channel.name}: ${status.label} (${report.latencyMs}ms)")
+        }
+    }
+
+    // ---- Local Codes CRUD (Room) ----
 
     fun saveChannel(
         id: Long = 0L,
@@ -224,9 +438,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(channel: RestreamChannel) {
-        viewModelScope.launch {
-            repository.updateChannel(channel.copy(isFavorite = !channel.isFavorite))
-        }
+        viewModelScope.launch { repository.updateChannel(channel.copy(isFavorite = !channel.isFavorite)) }
     }
 
     fun deleteChannel(channel: RestreamChannel) {
@@ -248,18 +460,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> StreamStatus.ERROR
             }
             val topVariant = report.variants.firstOrNull()
-            val updated = channel.copy(
-                status = newStatus.name,
-                resolution = topVariant?.resolution?.ifEmpty { channel.resolution } ?: channel.resolution,
-                bandwidthKbps = if ((topVariant?.bandwidthBps ?: 0L) > 0) {
-                    ((topVariant?.bandwidthBps ?: 0L) / 1000L).toInt()
-                } else channel.bandwidthKbps,
-                isLive = report.isLive,
-                latencyMs = report.latencyMs,
-                httpCode = report.httpCode,
-                lastCheckedAt = System.currentTimeMillis(),
+            repository.updateChannel(
+                channel.copy(
+                    status = newStatus.name,
+                    resolution = topVariant?.resolution?.ifEmpty { channel.resolution } ?: channel.resolution,
+                    bandwidthKbps = if ((topVariant?.bandwidthBps ?: 0L) > 0) ((topVariant?.bandwidthBps ?: 0L) / 1000L).toInt() else channel.bandwidthKbps,
+                    isLive = report.isLive,
+                    latencyMs = report.latencyMs,
+                    httpCode = report.httpCode,
+                    lastCheckedAt = System.currentTimeMillis(),
+                )
             )
-            repository.updateChannel(updated)
             _uiState.update { it.copy(checkingChannelIds = it.checkingChannelIds - channel.id) }
             showMessage("${channel.code}: ${newStatus.label} (${report.latencyMs}ms)")
         }
@@ -280,17 +491,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     report.isValidHls -> StreamStatus.ONLINE
                     else -> StreamStatus.ERROR
                 }
-                if (newStatus == StreamStatus.ONLINE || newStatus == StreamStatus.ENCRYPTED) {
-                    onlineCount++
-                }
+                if (newStatus == StreamStatus.ONLINE || newStatus == StreamStatus.ENCRYPTED) onlineCount++
                 val topVariant = report.variants.firstOrNull()
                 repository.updateChannel(
                     channel.copy(
                         status = newStatus.name,
                         resolution = topVariant?.resolution?.ifEmpty { channel.resolution } ?: channel.resolution,
-                        bandwidthKbps = if ((topVariant?.bandwidthBps ?: 0L) > 0) {
-                            ((topVariant?.bandwidthBps ?: 0L) / 1000L).toInt()
-                        } else channel.bandwidthKbps,
+                        bandwidthKbps = if ((topVariant?.bandwidthBps ?: 0L) > 0) ((topVariant?.bandwidthBps ?: 0L) / 1000L).toInt() else channel.bandwidthKbps,
                         isLive = report.isLive,
                         latencyMs = report.latencyMs,
                         httpCode = report.httpCode,
@@ -318,8 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importM3uFromUrl(url: String) {
         viewModelScope.launch {
-            val result = repository.fetchRawText(url)
-            result.onSuccess { text ->
+            repository.fetchRawText(url).onSuccess { text ->
                 val parsed = StreamUtils.parseM3uPlaylistText(text, url)
                 if (parsed.isEmpty()) {
                     if (StreamUtils.isStreamUrl(url)) {
@@ -375,6 +581,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 browserUrl = StreamUtils.normalizeUrl(url),
                 activeTab = AppTab.CAPTURE,
+                captureSubTab = 0,
             )
         }
     }
@@ -382,8 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onWebStreamIntercepted(url: String, pageTitle: String, pageUrl: String) {
         val clean = url.trim()
         if (clean.isEmpty()) return
-        val current = _uiState.value.sessionCaptured
-        if (current.none { it.url == clean }) {
+        if (_uiState.value.sessionCaptured.none { it.url == clean }) {
             val entry = BrowserSessionStream(
                 url = clean,
                 format = StreamUtils.detectStreamFormat(clean),
@@ -404,9 +610,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteCaptured(id: Long) {
-        viewModelScope.launch {
-            repository.deleteCaptured(id)
-        }
+        viewModelScope.launch { repository.deleteCaptured(id) }
     }
 
     fun clearAllCapturedHistory() {
@@ -430,17 +634,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val host = StreamUtils.extractHost(target)
                     val newEntries = links.map { link ->
-                        BrowserSessionStream(
-                            url = link,
-                            format = StreamUtils.detectStreamFormat(link),
-                            pageTitle = "Scan: $host",
-                            pageUrl = target,
-                        )
+                        BrowserSessionStream(link, StreamUtils.detectStreamFormat(link), "Scan: $host", target)
                     }
                     _uiState.update { state ->
                         val existingUrls = state.sessionCaptured.map { it.url }.toSet()
-                        val merged = newEntries.filter { it.url !in existingUrls } + state.sessionCaptured
-                        state.copy(sessionCaptured = merged.take(80))
+                        state.copy(sessionCaptured = (newEntries.filter { it.url !in existingUrls } + state.sessionCaptured).take(80))
                     }
                     links.forEach { link ->
                         repository.recordCapturedStream(link, "Scan: $host", target, "Scanner HTML")
@@ -462,12 +660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openGlobalScan() {
-        _uiState.update {
-            it.copy(
-                activeTab = AppTab.CAPTURE,
-                captureSubTab = 1,
-            )
-        }
+        _uiState.update { it.copy(activeTab = AppTab.CAPTURE, captureSubTab = 1) }
     }
 
     fun updateScanMode(mode: ScanMode) {
@@ -531,13 +724,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         _uiState.update {
             it.copy(
-                scanResults = if (state.scanMode == ScanMode.TV_CATALOG && !forceRefresh && internetScanner.hasCachedCatalog()) {
-                    it.scanResults
-                } else emptyList(),
-                scanProgress = ScanProgress(
-                    isRunning = true,
-                    statusText = "Preparando varredura...",
-                ),
+                scanResults = if (state.scanMode == ScanMode.TV_CATALOG && !forceRefresh && internetScanner.hasCachedCatalog()) it.scanResults else emptyList(),
+                scanProgress = ScanProgress(isRunning = true, statusText = "Preparando varredura..."),
             )
         }
 
@@ -551,16 +739,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             categoryId = state.selectedCatalogCategory,
                             accessFilter = state.catalogAccessFilter,
                             keyword = state.scanQuery,
-                            onProgress = { progress ->
-                                _uiState.update { it.copy(scanProgress = progress) }
-                            },
+                            onProgress = { p -> _uiState.update { it.copy(scanProgress = p) } },
                         )
-                        _uiState.update {
-                            it.copy(
-                                scanResults = items,
-                                catalogStats = stats,
-                            )
-                        }
+                        _uiState.update { it.copy(scanResults = items, catalogStats = stats) }
                     }
 
                     ScanMode.PUBLIC_DIRECTORY -> internetScanner.scanPublicDirectory(
@@ -568,67 +749,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         keyword = state.scanQuery,
                         maxResults = 40,
                         verifyOnline = state.verifyOnline,
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(scanProgress = progress) }
-                        },
-                        onBatchFound = { items ->
-                            _uiState.update { it.copy(scanResults = items) }
-                        },
+                        onProgress = { p -> _uiState.update { it.copy(scanProgress = p) } },
+                        onBatchFound = { items -> _uiState.update { it.copy(scanResults = items) } },
                     )
 
                     ScanMode.WEB_KEYWORD -> internetScanner.scanWebByKeyword(
                         keyword = state.scanQuery,
                         maxPages = 8,
                         verifyOnline = state.verifyOnline,
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(scanProgress = progress) }
-                        },
-                        onBatchFound = { items ->
-                            _uiState.update { it.copy(scanResults = items) }
-                        },
+                        onProgress = { p -> _uiState.update { it.copy(scanProgress = p) } },
+                        onBatchFound = { items -> _uiState.update { it.copy(scanResults = items) } },
                     )
 
                     ScanMode.SITE_CRAWL -> internetScanner.crawlSite(
                         startUrl = state.scanQuery,
                         maxPages = 8,
                         verifyOnline = state.verifyOnline,
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(scanProgress = progress) }
-                        },
-                        onBatchFound = { items ->
-                            _uiState.update { it.copy(scanResults = items) }
-                        },
+                        onProgress = { p -> _uiState.update { it.copy(scanProgress = p) } },
+                        onBatchFound = { items -> _uiState.update { it.copy(scanResults = items) } },
                     )
                 }
 
-                // Persist only entries with valid public stream URLs into capture history
                 _uiState.value.scanResults.filter { it.hasPublicStream }.take(30).forEach { found ->
-                    repository.recordCapturedStream(
-                        url = found.url,
-                        pageTitle = found.name,
-                        pageUrl = found.sourcePageUrl,
-                        sourceMethod = "Varredura Geral",
-                    )
+                    repository.recordCapturedStream(found.url, found.name, found.sourcePageUrl, "Varredura Geral")
                 }
             } catch (_: CancellationException) {
                 _uiState.update {
-                    it.copy(
-                        scanProgress = it.scanProgress.copy(
-                            isRunning = false,
-                            statusText = "Varredura interrompida pelo usuário.",
-                        ),
-                    )
+                    it.copy(scanProgress = it.scanProgress.copy(isRunning = false, statusText = "Varredura interrompida pelo usuário."))
                 }
             } catch (err: Exception) {
                 val msg = err.localizedMessage ?: "Falha durante a varredura."
-                _uiState.update {
-                    it.copy(
-                        scanProgress = ScanProgress(
-                            isRunning = false,
-                            statusText = "Erro: $msg",
-                        ),
-                    )
-                }
+                _uiState.update { it.copy(scanProgress = ScanProgress(isRunning = false, statusText = "Erro: $msg")) }
                 showMessage("Erro na varredura: $msg")
             }
         }
@@ -638,12 +789,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanJob?.cancel()
         scanJob = null
         _uiState.update {
-            it.copy(
-                scanProgress = it.scanProgress.copy(
-                    isRunning = false,
-                    statusText = "Varredura interrompida.",
-                ),
-            )
+            it.copy(scanProgress = it.scanProgress.copy(isRunning = false, statusText = "Varredura interrompida."))
         }
     }
 
@@ -658,8 +804,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
             }
-            val label = if (updated.isOnline == true) "Online (${updated.latencyMs}ms)" else "Offline"
-            showMessage("${item.name}: $label")
+            showMessage("${item.name}: ${if (updated.isOnline == true) "Online (${updated.latencyMs}ms)" else "Offline"}")
         }
     }
 
@@ -728,162 +873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage("Todos os streams abertos encontrados já estão salvos.")
             } else {
                 repository.saveChannels(toInsert)
-                showMessage("${toInsert.size} código(s) salvo(s) no Restream")
-            }
-        }
-    }
-
-    fun toggleRestreamServer() {
-        if (localServer.state.value.isRunning) {
-            localServer.stop()
-            showMessage("Servidor de fonte parado")
-        } else {
-            localServer.start().onSuccess {
-                showMessage("Fonte ativa em ${localServer.state.value.playlistUrl}")
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Falha ao iniciar servidor")
-            }
-        }
-    }
-
-    fun selectServerPort(port: Int) {
-        localServer.setPort(port)
-    }
-
-    fun refreshServerIp() {
-        localServer.refreshIp()
-        showMessage("IP local atualizado: ${localServer.state.value.localIp}")
-    }
-
-    fun createSourceFromCurrentScan() {
-        val state = _uiState.value
-        val sourceList = if (state.scanMode == ScanMode.TV_CATALOG && internetScanner.hasCachedCatalog()) {
-            internetScanner.getAllAvailableOpenFromCatalog(
-                countryCode = state.selectedCatalogCountry,
-                categoryId = state.selectedCatalogCategory,
-                keyword = state.scanQuery,
-            )
-        } else {
-            state.scanResults.filter { it.hasPublicStream && it.url.isNotEmpty() }
-        }
-        if (sourceList.isEmpty()) {
-            showMessage("Nenhum stream público aberto disponível para criar a fonte.")
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBuildingSource = true, sourceBuildStatus = "Criando fonte restream...") }
-            val existingUrls = channels.value.map { it.streamUrl }.toSet()
-            val toInsert = sourceList
-                .distinctBy { it.url }
-                .filter { it.url !in existingUrls }
-                .take(1500)
-                .map { item ->
-                    RestreamChannel(
-                        name = item.name,
-                        code = StreamUtils.generateRestreamCode(),
-                        streamUrl = item.url,
-                        category = item.category.substringBefore(',').trim().ifEmpty { "TV" },
-                        sourceHost = StreamUtils.extractHost(item.url),
-                        status = when {
-                            item.isOnline == true -> StreamStatus.ONLINE.name
-                            item.isOnline == false -> StreamStatus.OFFLINE.name
-                            else -> StreamStatus.UNKNOWN.name
-                        },
-                        latencyMs = item.latencyMs,
-                        httpCode = item.httpCode,
-                        notes = "Fonte Restream (${item.sourceLabel})",
-                        tvgId = item.channelId,
-                        logoUrl = item.logoUrl,
-                        country = item.country,
-                    )
-                }
-            if (toInsert.isNotEmpty()) {
-                repository.saveChannels(toInsert)
-            }
-            if (!localServer.state.value.isRunning) {
-                localServer.start()
-            }
-            _uiState.update {
-                it.copy(
-                    isBuildingSource = false,
-                    sourceBuildStatus = "Fonte pronta com ${toInsert.size} novo(s) canal(is) adicionado(s).",
-                    activeTab = AppTab.SOURCE,
-                )
-            }
-            showMessage("Fonte Restream criada e ativa!")
-        }
-    }
-
-    fun buildRestreamSourceFromCatalog(countryCode: String) {
-        if (_uiState.value.isBuildingSource) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isBuildingSource = true,
-                    selectedCatalogCountry = countryCode,
-                    sourceBuildStatus = "Carregando catálogo global (abertos + fechados)...",
-                )
-            }
-            try {
-                if (!internetScanner.hasCachedCatalog()) {
-                    val (_, stats) = internetScanner.loadTvCatalog(
-                        forceRefresh = false,
-                        countryCode = countryCode,
-                        categoryId = "all",
-                        accessFilter = CatalogAccessFilter.ALL,
-                        keyword = "",
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(sourceBuildStatus = progress.statusText) }
-                        },
-                    )
-                    _uiState.update { it.copy(catalogStats = stats) }
-                }
-                val openStreams = internetScanner.getAllAvailableOpenFromCatalog(
-                    countryCode = countryCode,
-                    categoryId = "all",
-                    keyword = "",
-                )
-                val existingUrls = channels.value.map { it.streamUrl }.toSet()
-                val toInsert = openStreams
-                    .distinctBy { it.url }
-                    .filter { it.url !in existingUrls }
-                    .take(2000)
-                    .map { item ->
-                        RestreamChannel(
-                            name = item.name,
-                            code = StreamUtils.generateRestreamCode(),
-                            streamUrl = item.url,
-                            category = item.category.substringBefore(',').trim().ifEmpty { "TV" },
-                            sourceHost = StreamUtils.extractHost(item.url),
-                            status = StreamStatus.UNKNOWN.name,
-                            notes = "Fonte Restream global (${item.country})",
-                            tvgId = item.channelId,
-                            logoUrl = item.logoUrl,
-                            country = item.country,
-                        )
-                    }
-                if (toInsert.isNotEmpty()) {
-                    repository.saveChannels(toInsert)
-                }
-                if (!localServer.state.value.isRunning) {
-                    localServer.start()
-                }
-                val summary = if (toInsert.isEmpty()) {
-                    "Todos os ${openStreams.size} canais abertos de $countryCode já estão na fonte."
-                } else {
-                    "Fonte criada! +${toInsert.size} canais abertos ($countryCode) adicionados."
-                }
-                _uiState.update {
-                    it.copy(
-                        isBuildingSource = false,
-                        sourceBuildStatus = summary,
-                    )
-                }
-                showMessage(summary)
-            } catch (err: Exception) {
-                val msg = err.localizedMessage ?: "Erro ao gerar fonte"
-                _uiState.update { it.copy(isBuildingSource = false, sourceBuildStatus = "Erro: $msg") }
-                showMessage(msg)
+                showMessage("${toInsert.size} código(s) salvo(s) nos Códigos")
             }
         }
     }
@@ -905,17 +895,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         categoryId = "all",
                         accessFilter = CatalogAccessFilter.ALL,
                         keyword = "",
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(sourceBuildStatus = progress.statusText) }
-                        },
+                        onProgress = { p -> _uiState.update { s -> s.copy(sourceBuildStatus = p.statusText) } },
                     )
                     _uiState.update { it.copy(catalogStats = stats) }
                 }
-                val json = internetScanner.buildFullCatalogMetadataJson(
-                    countryCode = countryCode,
-                    categoryId = "all",
-                    keyword = "",
-                )
+                val json = internetScanner.buildFullCatalogMetadataJson(countryCode, "all", "")
                 _uiState.update {
                     it.copy(
                         isBuildingSource = false,
@@ -933,5 +917,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissCatalogMetadataExport() {
         _uiState.update { it.copy(catalogMetadataExport = null) }
+    }
+
+    companion object {
+        fun factory(
+            repository: StreamRepository,
+            cloudRepository: CloudSourceRepository,
+            internetScanner: InternetScannerService,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                MainViewModel(
+                    repository = repository,
+                    cloudRepository = cloudRepository,
+                    internetScanner = internetScanner,
+                )
+            }
+        }
     }
 }

@@ -61,6 +61,8 @@ import com.example.data.RestreamChannel
 import com.example.data.StreamStatus
 import com.example.ui.components.EmptyRadarState
 import com.example.ui.components.FormatTag
+import com.example.ui.components.HudCard
+import com.example.ui.components.LiveBeaconDot
 import com.example.ui.components.QuickActionTile
 import com.example.ui.components.RestreamChannelCard
 import com.example.ui.components.SectionHeader
@@ -72,12 +74,14 @@ import com.example.ui.components.shareText
 fun DashboardScreen(
     channels: List<RestreamChannel>,
     capturedHistory: List<CapturedStream>,
+    cloudSourceCount: Int,
     checkingIds: Set<Long>,
     isCheckingAll: Boolean,
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onNavigateCapture: () -> Unit,
     onNavigateGlobalScan: () -> Unit,
+    onNavigateSource: () -> Unit,
     onNavigateCodes: () -> Unit,
     onOpenNewCode: () -> Unit,
     onOpenImportM3u: () -> Unit,
@@ -180,7 +184,7 @@ fun DashboardScreen(
                     ) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(999.dp),
                         ) {
                             Row(
@@ -188,14 +192,9 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Radar,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(13.dp),
-                                )
+                                LiveBeaconDot(color = MaterialTheme.colorScheme.secondary, size = 6.dp)
                                 Text(
-                                    text = "SNIFFER HLS ATIVO",
+                                    text = "NUVEM FIRESTORE • $cloudSourceCount FONTE(S)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.secondary,
                                 )
@@ -287,6 +286,36 @@ fun DashboardScreen(
             }
 
             item {
+                HudCard(
+                    accent = MaterialTheme.colorScheme.primary,
+                    onClick = onNavigateSource,
+                    modifier = Modifier.fillMaxWidth().testTag("dashboard_cloud_sources_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Fontes Ativas na Nuvem",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Crie e gerencie fontes separadas sincronizadas no Firestore",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = "$cloudSourceCount",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

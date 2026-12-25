@@ -4,21 +4,20 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,10 +34,12 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
@@ -49,25 +50,40 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.AppDatabase
 import com.example.data.AppTab
+import com.example.data.CloudSourceRepository
+import com.example.data.InternetScannerService
 import com.example.data.RestreamChannel
+import com.example.data.StreamRepository
 import com.example.ui.MainViewModel
+import com.example.ui.components.AuthCanceledException
+import com.example.ui.components.AuthScreen
+import com.example.ui.components.CyberHudBackdrop
+import com.example.ui.components.attemptAutoSignIn
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.shareText
+import com.example.ui.components.signOutGoogle
 import com.example.ui.screens.CaptureScreen
 import com.example.ui.screens.CodesScreen
+import com.example.ui.screens.CreateCloudSourceDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.ExportPlaylistDialog
 import com.example.ui.screens.ImportM3uDialog
@@ -77,17 +93,107 @@ import com.example.ui.screens.RestreamChannelDialog
 import com.example.ui.screens.RestreamSourceScreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StreamPulseTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: MainViewModel = viewModel()
-            val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+            var authChecking by remember { mutableStateOf(currentUser == null) }
+            var signInLoading by remember { mutableStateOf(false) }
+            var signInError by remember { mutableStateOf<String?>(null) }
 
-            StreamPulseTheme(darkTheme = darkTheme) {
-                StreamPulseApp(viewModel = viewModel)
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUser = auth.currentUser
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose { Firebase.auth.removeAuthStateListener(listener) }
+            }
+
+            LaunchedEffect(Unit) {
+                if (Firebase.auth.currentUser == null) {
+                    val autoUser = attemptAutoSignIn(context)
+                    if (autoUser != null) currentUser = autoUser
+                }
+                authChecking = false
+            }
+
+            StreamPulseTheme(darkTheme = true) {
+                val user = currentUser
+                when {
+                    authChecking -> {
+                        CyberHudBackdrop {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+
+                    user == null -> {
+                        AuthScreen(
+                            isLoading = signInLoading,
+                            errorMessage = signInError,
+                            onStartSignIn = {
+                                signInLoading = true
+                                signInError = null
+                            },
+                            onSignInResult = { result ->
+                                signInLoading = false
+                                result.onSuccess { signedIn ->
+                                    currentUser = signedIn
+                                    signInError = null
+                                }.onFailure { err ->
+                                    if (err is AuthCanceledException) {
+                                        signInError = null
+                                    } else {
+                                        signInError = err.localizedMessage ?: "Falha no login Google."
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    else -> {
+                        val scope = rememberCoroutineScope()
+                        key(user.uid) {
+                            val appContext = context.applicationContext
+                            val repository = remember(appContext) {
+                                StreamRepository(
+                                    context = appContext,
+                                    dao = AppDatabase.getInstance(appContext).streamDao(),
+                                )
+                            }
+                            val cloudRepository = remember(appContext) { CloudSourceRepository(appContext) }
+                            val scanner = remember { InternetScannerService() }
+                            val viewModel: MainViewModel = viewModel(
+                                key = user.uid,
+                                factory = MainViewModel.factory(repository, cloudRepository, scanner),
+                            )
+                            val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+
+                            StreamPulseTheme(darkTheme = darkTheme) {
+                                StreamPulseApp(
+                                    viewModel = viewModel,
+                                    userEmail = user.email.orEmpty(),
+                                    onSignOut = {
+                                        scope.launch {
+                                            signOutGoogle(context)
+                                            currentUser = null
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -109,14 +215,23 @@ private val navDestinations = listOf(
 )
 
 @Composable
-private fun StreamPulseApp(viewModel: MainViewModel) {
+private fun StreamPulseApp(
+    viewModel: MainViewModel,
+    userEmail: String,
+    onSignOut: () -> Unit,
+) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val capturedHistory by viewModel.capturedHistory.collectAsStateWithLifecycle()
-    val serverState by viewModel.serverState.collectAsStateWithLifecycle()
+    val cloudSources by viewModel.cloudSources.collectAsStateWithLifecycle()
+    val selectedSourceChannels by viewModel.selectedSourceChannels.collectAsStateWithLifecycle()
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
     val desktopUa by viewModel.desktopUa.collectAsStateWithLifecycle()
+
+    val selectedSource = remember(cloudSources, uiState.selectedSourceId) {
+        cloudSources.find { it.id == uiState.selectedSourceId }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -152,215 +267,249 @@ private fun StreamPulseApp(viewModel: MainViewModel) {
         return
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+    CyberHudBackdrop {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ) {
-                        navDestinations.forEach { dest ->
-                            val selected = uiState.activeTab == dest.tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.tab.label,
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    if (!useRail) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                        ) {
+                            NavigationBar(
+                                windowInsets = WindowInsets.navigationBars,
+                                containerColor = Color.Transparent,
+                            ) {
+                                navDestinations.forEach { dest ->
+                                    val selected = uiState.activeTab == dest.tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(dest.tab) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = dest.tab.label,
+                                            )
+                                        },
+                                        label = { Text(dest.tab.label) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                        ),
+                                        modifier = Modifier.testTag(dest.tag),
                                     )
-                                },
-                                label = { Text(dest.tab.label) },
-                                modifier = Modifier.testTag(dest.tag),
-                            )
-                        }
-                    }
-                }
-            },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (useRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
-                        navDestinations.forEach { dest ->
-                            val selected = uiState.activeTab == dest.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.tab.label,
-                                    )
-                                },
-                                label = { Text(dest.tab.label) },
-                                modifier = Modifier.testTag(dest.tag),
-                            )
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (uiState.activeTab) {
-                        AppTab.DASHBOARD -> DashboardScreen(
-                            channels = channels,
-                            capturedHistory = capturedHistory,
-                            checkingIds = uiState.checkingChannelIds,
-                            isCheckingAll = uiState.isCheckingAll,
-                            darkTheme = darkTheme,
-                            onToggleTheme = viewModel::toggleTheme,
-                            onNavigateCapture = {
-                                viewModel.selectCaptureSubTab(0)
-                                viewModel.selectTab(AppTab.CAPTURE)
-                            },
-                            onNavigateGlobalScan = viewModel::openGlobalScan,
-                            onNavigateCodes = { viewModel.selectTab(AppTab.CODES) },
-                            onOpenNewCode = {
-                                editingChannel = null
-                                viewModel.clearPendingSave()
-                                showChannelDialog = true
-                            },
-                            onOpenImportM3u = { showImportDialog = true },
-                            onCheckAll = viewModel::checkAllChannels,
-                            onPlayChannel = { ch ->
-                                viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
-                            },
-                            onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
-                            onCheckChannel = viewModel::checkChannelStatus,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onOpenBookmark = { bm ->
-                                if (bm.isDirectStream) {
-                                    viewModel.openPlayer(bm.title, bm.url)
-                                } else {
-                                    viewModel.openInBrowser(bm.url)
                                 }
-                            },
-                            onShowMessage = viewModel::showMessage,
-                        )
+                            }
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            modifier = Modifier.fillMaxHeight(),
+                        ) {
+                            navDestinations.forEach { dest ->
+                                val selected = uiState.activeTab == dest.tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = dest.tab.label,
+                                        )
+                                    },
+                                    label = { Text(dest.tab.label) },
+                                    modifier = Modifier.testTag(dest.tag),
+                                )
+                            }
+                        }
+                    }
 
-                        AppTab.CAPTURE -> CaptureScreen(
-                            subTab = uiState.captureSubTab,
-                            browserUrl = uiState.browserUrl,
-                            desktopUa = desktopUa,
-                            isScanningPage = uiState.isScanningPage,
-                            sessionCaptured = uiState.sessionCaptured,
-                            capturedHistory = capturedHistory,
-                            scanMode = uiState.scanMode,
-                            scanQuery = uiState.scanQuery,
-                            selectedDirectory = uiState.selectedDirectory,
-                            selectedCatalogCountry = uiState.selectedCatalogCountry,
-                            selectedCatalogCategory = uiState.selectedCatalogCategory,
-                            catalogAccessFilter = uiState.catalogAccessFilter,
-                            catalogStats = uiState.catalogStats,
-                            verifyOnline = uiState.verifyOnline,
-                            scanProgress = uiState.scanProgress,
-                            scanResults = uiState.scanResults,
-                            onSubTabChange = viewModel::selectCaptureSubTab,
-                            onBrowserUrlChange = viewModel::updateBrowserUrl,
-                            onToggleDesktopUa = viewModel::toggleDesktopUa,
-                            onScanPage = viewModel::scanPageForStreams,
-                            onStreamIntercepted = viewModel::onWebStreamIntercepted,
-                            onPlayStream = { title, url -> viewModel.openPlayer(title, url) },
-                            onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
-                            onSaveToCodes = { url, title -> viewModel.requestSaveDialog(url, title) },
-                            onClearSession = viewModel::clearSessionCaptured,
-                            onDeleteCaptured = viewModel::deleteCaptured,
-                            onClearHistory = viewModel::clearAllCapturedHistory,
-                            onScanModeChange = viewModel::updateScanMode,
-                            onScanQueryChange = viewModel::updateScanQuery,
-                            onSelectScanDirectory = viewModel::selectScanDirectory,
-                            onSelectCatalogCountry = viewModel::selectCatalogCountry,
-                            onSelectCatalogCategory = viewModel::selectCatalogCategory,
-                            onSelectCatalogAccessFilter = viewModel::selectCatalogAccessFilter,
-                            onVerifyOnlineChange = viewModel::updateVerifyOnline,
-                            onStartGlobalScan = viewModel::startGlobalScan,
-                            onStopGlobalScan = viewModel::stopGlobalScan,
-                            onProbeScannedStream = viewModel::probeScannedStream,
-                            onSaveScannedItem = viewModel::saveScannedItem,
-                            onSaveAllScannedResults = viewModel::saveAllScannedResults,
-                            onCreateSourceFromScan = viewModel::createSourceFromCurrentScan,
-                            onShowMessage = viewModel::showMessage,
-                        )
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when (uiState.activeTab) {
+                            AppTab.DASHBOARD -> DashboardScreen(
+                                channels = channels,
+                                capturedHistory = capturedHistory,
+                                cloudSourceCount = cloudSources.size,
+                                checkingIds = uiState.checkingChannelIds,
+                                isCheckingAll = uiState.isCheckingAll,
+                                darkTheme = darkTheme,
+                                onToggleTheme = viewModel::toggleTheme,
+                                onNavigateCapture = {
+                                    viewModel.selectCaptureSubTab(0)
+                                    viewModel.selectTab(AppTab.CAPTURE)
+                                },
+                                onNavigateGlobalScan = viewModel::openGlobalScan,
+                                onNavigateSource = { viewModel.selectTab(AppTab.SOURCE) },
+                                onNavigateCodes = { viewModel.selectTab(AppTab.CODES) },
+                                onOpenNewCode = {
+                                    editingChannel = null
+                                    viewModel.clearPendingSave()
+                                    showChannelDialog = true
+                                },
+                                onOpenImportM3u = { showImportDialog = true },
+                                onCheckAll = viewModel::checkAllChannels,
+                                onPlayChannel = { ch ->
+                                    viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
+                                },
+                                onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
+                                onCheckChannel = viewModel::checkChannelStatus,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenBookmark = { bm ->
+                                    if (bm.isDirectStream) viewModel.openPlayer(bm.title, bm.url)
+                                    else viewModel.openInBrowser(bm.url)
+                                },
+                                onShowMessage = viewModel::showMessage,
+                            )
 
-                        AppTab.SOURCE -> RestreamSourceScreen(
-                            serverState = serverState,
-                            channels = channels,
-                            selectedCountry = uiState.selectedCatalogCountry,
-                            catalogStats = uiState.catalogStats,
-                            isBuildingSource = uiState.isBuildingSource,
-                            buildStatusText = uiState.sourceBuildStatus,
-                            onToggleServer = viewModel::toggleRestreamServer,
-                            onSelectPort = viewModel::selectServerPort,
-                            onRefreshIp = viewModel::refreshServerIp,
-                            onCountrySelect = viewModel::selectCatalogCountry,
-                            onBuildSourceFromCatalog = viewModel::buildRestreamSourceFromCatalog,
-                            onExportAllCatalogMetadata = viewModel::exportFullCatalogMetadata,
-                            onPlayChannel = { ch ->
-                                viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
-                            },
-                            onShowMessage = viewModel::showMessage,
-                        )
+                            AppTab.CAPTURE -> CaptureScreen(
+                                subTab = uiState.captureSubTab,
+                                browserUrl = uiState.browserUrl,
+                                desktopUa = desktopUa,
+                                isScanningPage = uiState.isScanningPage,
+                                sessionCaptured = uiState.sessionCaptured,
+                                capturedHistory = capturedHistory,
+                                scanMode = uiState.scanMode,
+                                scanQuery = uiState.scanQuery,
+                                selectedDirectory = uiState.selectedDirectory,
+                                selectedCatalogCountry = uiState.selectedCatalogCountry,
+                                selectedCatalogCategory = uiState.selectedCatalogCategory,
+                                catalogAccessFilter = uiState.catalogAccessFilter,
+                                catalogStats = uiState.catalogStats,
+                                verifyOnline = uiState.verifyOnline,
+                                scanProgress = uiState.scanProgress,
+                                scanResults = uiState.scanResults,
+                                onSubTabChange = viewModel::selectCaptureSubTab,
+                                onBrowserUrlChange = viewModel::updateBrowserUrl,
+                                onToggleDesktopUa = viewModel::toggleDesktopUa,
+                                onScanPage = viewModel::scanPageForStreams,
+                                onStreamIntercepted = viewModel::onWebStreamIntercepted,
+                                onPlayStream = { title, url -> viewModel.openPlayer(title, url) },
+                                onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
+                                onSaveToCodes = { url, title -> viewModel.requestSaveDialog(url, title) },
+                                onClearSession = viewModel::clearSessionCaptured,
+                                onDeleteCaptured = viewModel::deleteCaptured,
+                                onClearHistory = viewModel::clearAllCapturedHistory,
+                                onScanModeChange = viewModel::updateScanMode,
+                                onScanQueryChange = viewModel::updateScanQuery,
+                                onSelectScanDirectory = viewModel::selectScanDirectory,
+                                onSelectCatalogCountry = viewModel::selectCatalogCountry,
+                                onSelectCatalogCategory = viewModel::selectCatalogCategory,
+                                onSelectCatalogAccessFilter = viewModel::selectCatalogAccessFilter,
+                                onVerifyOnlineChange = viewModel::updateVerifyOnline,
+                                onStartGlobalScan = viewModel::startGlobalScan,
+                                onStopGlobalScan = viewModel::stopGlobalScan,
+                                onProbeScannedStream = viewModel::probeScannedStream,
+                                onSaveScannedItem = viewModel::saveScannedItem,
+                                onSaveAllScannedResults = viewModel::saveAllScannedResults,
+                                onCreateSourceFromScan = { viewModel.openCreateSourceDialog(useCurrentScanDefault = true) },
+                                onShowMessage = viewModel::showMessage,
+                            )
 
-                        AppTab.CODES -> CodesScreen(
-                            channels = channels,
-                            searchQuery = uiState.searchQuery,
-                            selectedCategory = uiState.selectedCategory,
-                            checkingIds = uiState.checkingChannelIds,
-                            isCheckingAll = uiState.isCheckingAll,
-                            onSearchChange = viewModel::updateSearch,
-                            onCategorySelect = viewModel::selectCategory,
-                            onPlayChannel = { ch ->
-                                viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
-                            },
-                            onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
-                            onCheckChannel = viewModel::checkChannelStatus,
-                            onCheckAll = viewModel::checkAllChannels,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onEditChannel = { ch ->
-                                editingChannel = ch
-                                viewModel.clearPendingSave()
-                                showChannelDialog = true
-                            },
-                            onDeleteChannel = viewModel::deleteChannel,
-                            onOpenAddDialog = {
-                                editingChannel = null
-                                viewModel.clearPendingSave()
-                                showChannelDialog = true
-                            },
-                            onOpenImportDialog = { showImportDialog = true },
-                            onOpenExportDialog = { showExportDialog = true },
-                            onShowMessage = viewModel::showMessage,
-                        )
+                            AppTab.SOURCE -> RestreamSourceScreen(
+                                userEmail = userEmail,
+                                sources = cloudSources,
+                                selectedSource = selectedSource,
+                                selectedSourceChannels = selectedSourceChannels,
+                                isLoadingSources = uiState.isLoadingSources,
+                                isLoadingChannels = uiState.isLoadingSourceChannels,
+                                isBuildingSource = uiState.isBuildingSource,
+                                buildStatusText = uiState.sourceBuildStatus,
+                                checkingCloudChannelIds = uiState.checkingCloudChannelIds,
+                                selectedCountry = uiState.selectedCatalogCountry,
+                                onOpenCreateSourceDialog = { viewModel.openCreateSourceDialog(useCurrentScanDefault = false) },
+                                onSelectSource = viewModel::selectCloudSource,
+                                onToggleSourceStatus = viewModel::toggleCloudSourceStatus,
+                                onRenameSource = viewModel::renameCloudSource,
+                                onDeleteSource = viewModel::deleteCloudSource,
+                                onPlayChannel = { ch ->
+                                    viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, false)
+                                },
+                                onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
+                                onProbeChannel = viewModel::probeCloudChannel,
+                                onOpenWebsite = { url -> viewModel.openInBrowser(url) },
+                                onDeleteChannel = viewModel::deleteCloudChannel,
+                                onExportAllCatalogMetadata = viewModel::exportFullCatalogMetadata,
+                                onSignOut = onSignOut,
+                                onShowMessage = viewModel::showMessage,
+                            )
 
-                        AppTab.INSPECTOR -> InspectorScreen(
-                            url = uiState.inspectorUrl,
-                            isLoading = uiState.inspectorLoading,
-                            report = uiState.inspectorReport,
-                            onUrlChange = viewModel::updateInspectorUrl,
-                            onInspect = { viewModel.inspectUrl(it, switchToTab = false) },
-                            onPlayStream = { title, url, isLive ->
-                                viewModel.openPlayer(title, url, isLive = isLive)
-                            },
-                            onSaveStream = { url, title -> viewModel.requestSaveDialog(url, title) },
-                            onShowMessage = viewModel::showMessage,
-                        )
+                            AppTab.CODES -> CodesScreen(
+                                channels = channels,
+                                searchQuery = uiState.searchQuery,
+                                selectedCategory = uiState.selectedCategory,
+                                checkingIds = uiState.checkingChannelIds,
+                                isCheckingAll = uiState.isCheckingAll,
+                                onSearchChange = viewModel::updateSearch,
+                                onCategorySelect = viewModel::selectCategory,
+                                onPlayChannel = { ch ->
+                                    viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
+                                },
+                                onInspectUrl = { url -> viewModel.inspectUrl(url, switchToTab = true) },
+                                onCheckChannel = viewModel::checkChannelStatus,
+                                onCheckAll = viewModel::checkAllChannels,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onEditChannel = { ch ->
+                                    editingChannel = ch
+                                    viewModel.clearPendingSave()
+                                    showChannelDialog = true
+                                },
+                                onDeleteChannel = viewModel::deleteChannel,
+                                onOpenAddDialog = {
+                                    editingChannel = null
+                                    viewModel.clearPendingSave()
+                                    showChannelDialog = true
+                                },
+                                onOpenImportDialog = { showImportDialog = true },
+                                onOpenExportDialog = { showExportDialog = true },
+                                onShowMessage = viewModel::showMessage,
+                            )
+
+                            AppTab.INSPECTOR -> InspectorScreen(
+                                url = uiState.inspectorUrl,
+                                isLoading = uiState.inspectorLoading,
+                                report = uiState.inspectorReport,
+                                onUrlChange = viewModel::updateInspectorUrl,
+                                onInspect = { viewModel.inspectUrl(it, switchToTab = false) },
+                                onPlayStream = { title, url, isLive ->
+                                    viewModel.openPlayer(title, url, isLive = isLive)
+                                },
+                                onSaveStream = { url, title -> viewModel.requestSaveDialog(url, title) },
+                                onShowMessage = viewModel::showMessage,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (uiState.showCreateSourceDialog) {
+        CreateCloudSourceDialog(
+            initialCountry = uiState.selectedCatalogCountry,
+            initialCategory = uiState.selectedCatalogCategory,
+            hasCurrentScanResults = uiState.scanResults.isNotEmpty(),
+            defaultUseCurrentScan = uiState.defaultUseCurrentScanForDialog,
+            currentScanCount = uiState.scanResults.size,
+            isBuilding = uiState.isBuildingSource,
+            statusText = uiState.sourceBuildStatus,
+            onDismiss = viewModel::dismissCreateSourceDialog,
+            onCreate = viewModel::createSeparateCloudSource,
+        )
     }
 
     if (showChannelDialog) {
@@ -430,24 +579,16 @@ private fun StreamPulseApp(viewModel: MainViewModel) {
                                 viewModel.showMessage("JSON completo copiado")
                             },
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Copiar")
-                        }
+                        ) { Text("Copiar") }
                         Button(
-                            onClick = {
-                                shareText(context, "Catálogo TV StreamPulse JSON", metadataExport)
-                            },
+                            onClick = { shareText(context, "Catálogo TV StreamPulse JSON", metadataExport) },
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Enviar")
-                        }
+                        ) { Text("Enviar") }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = viewModel::dismissCatalogMetadataExport) {
-                    Text("Fechar")
-                }
+                TextButton(onClick = viewModel::dismissCatalogMetadataExport) { Text("Fechar") }
             },
         )
     }

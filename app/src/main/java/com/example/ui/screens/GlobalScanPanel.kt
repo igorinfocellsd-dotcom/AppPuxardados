@@ -490,7 +490,7 @@ fun GlobalScanPanel(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Criar Fonte", maxLines = 1)
+                                    Text("Criar Fonte Nuvem", maxLines = 1)
                                 }
                             }
                         }
