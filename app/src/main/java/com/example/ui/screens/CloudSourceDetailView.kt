@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,9 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Pause
@@ -64,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.ChannelCategoryCatalog
 import com.example.data.CloudChannelStatus
 import com.example.data.CloudSource
 import com.example.data.CloudSourceChannel
@@ -101,12 +106,19 @@ fun CloudSourceDetailView(
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var filterMode by remember { mutableIntStateOf(0) } // 0 = All, 1 = Open, 2 = Catalog
+    var selectedCategory by remember { mutableStateOf("Todas") }
+    var groupByCategory by remember { mutableStateOf(true) }
+    var collapsedCategories by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var exportPreviewTitle by remember { mutableStateOf<String?>(null) }
     var exportPreviewBody by remember { mutableStateOf("") }
 
-    val filtered = remember(channels, search, filterMode) {
+    val allCategoryGroups = remember(channels) {
+        ChannelCategoryCatalog.groupAndSort(channels)
+    }
+
+    val filtered = remember(channels, search, filterMode, selectedCategory) {
         val q = search.trim().lowercase()
         channels.filter { ch ->
             when (filterMode) {
@@ -115,14 +127,20 @@ fun CloudSourceDetailView(
                 else -> true
             }
         }.filter { ch ->
+            selectedCategory == "Todas" || ChannelCategoryCatalog.normalize(ch.category) == selectedCategory
+        }.filter { ch ->
             if (q.isEmpty()) true
             else {
                 ch.name.lowercase().contains(q) ||
                     ch.code.lowercase().contains(q) ||
-                    ch.category.lowercase().contains(q) ||
+                    ChannelCategoryCatalog.normalize(ch.category).lowercase().contains(q) ||
                     ch.network.lowercase().contains(q)
             }
         }
+    }
+
+    val groupedFiltered = remember(filtered) {
+        ChannelCategoryCatalog.groupAndSort(filtered)
     }
 
     val active = source.activeState()
@@ -169,7 +187,7 @@ fun CloudSourceDetailView(
                         ) {
                             LiveBeaconDot(color = statusColor, size = 6.dp, active = active)
                             Text(
-                                text = "${source.code} • ${source.statusEnum().label}",
+                                text = "${source.code} • ${allCategoryGroups.size} categorias",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = statusColor,
@@ -177,18 +195,10 @@ fun CloudSourceDetailView(
                         }
                     }
                     IconButton(onClick = { showRenameDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Editar nome",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(Icons.Filled.Edit, contentDescription = "Editar nome", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = { showDeleteConfirm = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = "Excluir fonte",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                        Icon(Icons.Filled.Delete, contentDescription = "Excluir fonte", tint = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -207,7 +217,9 @@ fun CloudSourceDetailView(
                             )
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             CyberChipBadge(
@@ -221,6 +233,10 @@ fun CloudSourceDetailView(
                             CyberChipBadge(
                                 text = "${channels.count { !it.hasStream }} CATÁLOGO",
                                 accent = MaterialTheme.colorScheme.tertiary,
+                            )
+                            CyberChipBadge(
+                                text = "${allCategoryGroups.size} CAT.",
+                                accent = MaterialTheme.colorScheme.primary,
                             )
                         }
 
@@ -257,34 +273,26 @@ fun CloudSourceDetailView(
                             OutlinedButton(
                                 onClick = {
                                     val m3u = CloudSourceUtils.buildSourceM3uExport(source, channels)
-                                    exportPreviewTitle = "M3U8 — ${source.code}"
+                                    exportPreviewTitle = "M3U8 por Categorias — ${source.code}"
                                     exportPreviewBody = m3u
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("source_export_m3u_button"),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PlaylistPlay,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Icon(Icons.Outlined.PlaylistPlay, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.size(4.dp))
                                 Text("M3U8")
                             }
                             OutlinedButton(
                                 onClick = {
                                     val json = CloudSourceUtils.buildSourceJsonExport(source, channels)
-                                    exportPreviewTitle = "JSON — ${source.code}"
+                                    exportPreviewTitle = "JSON por Categorias — ${source.code}"
                                     exportPreviewBody = json
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("source_export_json_button"),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DataObject,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Icon(Icons.Outlined.DataObject, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.size(4.dp))
                                 Text("JSON")
                             }
@@ -297,7 +305,7 @@ fun CloudSourceDetailView(
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Filtrar canal, código ou rede...") },
+                    placeholder = { Text("Filtrar canal, código, categoria ou rede...") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -311,6 +319,13 @@ fun CloudSourceDetailView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
+                        selected = groupByCategory,
+                        onClick = { groupByCategory = !groupByCategory },
+                        leadingIcon = { Icon(Icons.Filled.Category, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (groupByCategory) "Agrupado" else "Agrupar") },
+                        modifier = Modifier.testTag("toggle_group_by_category"),
+                    )
+                    FilterChip(
                         selected = filterMode == 0,
                         onClick = { filterMode = 0 },
                         label = { Text("Todos (${channels.size})") },
@@ -323,8 +338,40 @@ fun CloudSourceDetailView(
                     FilterChip(
                         selected = filterMode == 2,
                         onClick = { filterMode = 2 },
-                        label = { Text("Catálogo/Fechados (${channels.count { !it.hasStream }})") },
+                        label = { Text("Catálogo (${channels.count { !it.hasStream }})") },
                     )
+                }
+            }
+
+            if (allCategoryGroups.size > 1) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Categorias da Fonte",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = selectedCategory == "Todas",
+                                onClick = { selectedCategory = "Todas" },
+                                label = { Text("Todas (${channels.size})") },
+                            )
+                            allCategoryGroups.forEach { (catName, catItems) ->
+                                FilterChip(
+                                    selected = selectedCategory == catName,
+                                    onClick = { selectedCategory = catName },
+                                    label = { Text("$catName (${catItems.size})") },
+                                    modifier = Modifier.testTag("source_cat_chip_$catName"),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -343,13 +390,99 @@ fun CloudSourceDetailView(
                 item {
                     EmptyRadarState(
                         title = "Nenhum canal neste filtro",
-                        subtitle = "Tente mudar a busca ou adicione mais canais via Varredura Geral.",
+                        subtitle = "Tente mudar a categoria ou busca acima.",
                     )
+                }
+            } else if (groupByCategory) {
+                groupedFiltered.forEach { (categoryName, catItems) ->
+                    val isCollapsed = categoryName in collapsedCategories
+                    val openCount = catItems.count { it.hasStream }
+                    val metaCount = catItems.size - openCount
+
+                    item(key = "cat_header_$categoryName") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    collapsedCategories = if (isCollapsed) {
+                                        collapsedCategories - categoryName
+                                    } else {
+                                        collapsedCategories + categoryName
+                                    }
+                                }
+                                .testTag("category_header_$categoryName"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Category,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = categoryName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CyberChipBadge(
+                                        text = if (metaCount > 0) "$openCount abertos • $metaCount cat." else "${catItems.size}",
+                                        accent = MaterialTheme.colorScheme.secondary,
+                                    )
+                                    Icon(
+                                        imageVector = if (isCollapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                        contentDescription = if (isCollapsed) "Expandir categoria" else "Recolher categoria",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!isCollapsed) {
+                        items(catItems, key = { it.id }) { ch ->
+                            CloudChannelRowCard(
+                                channel = ch,
+                                normalizedCategory = categoryName,
+                                isChecking = ch.id in checkingChannelIds,
+                                onPlay = { onPlayChannel(ch) },
+                                onInspect = { onInspectUrl(ch.streamUrl) },
+                                onProbe = { onProbeChannel(ch) },
+                                onOpenWebsite = { onOpenWebsite(ch.website) },
+                                onCopy = {
+                                    val text = if (ch.hasStream) ch.streamUrl else "${ch.name} [${ch.tvgId}] ${ch.website}"
+                                    copyToClipboard(context, ch.name, text)
+                                    onShowMessage(if (ch.hasStream) "URL copiada" else "Metadados copiados")
+                                },
+                                onDelete = { onDeleteChannel(ch) },
+                            )
+                        }
+                    }
                 }
             } else {
                 items(filtered, key = { it.id }) { ch ->
                     CloudChannelRowCard(
                         channel = ch,
+                        normalizedCategory = ChannelCategoryCatalog.normalize(ch.category),
                         isChecking = ch.id in checkingChannelIds,
                         onPlay = { onPlayChannel(ch) },
                         onInspect = { onInspectUrl(ch.streamUrl) },
@@ -400,14 +533,10 @@ fun CloudSourceDetailView(
                         showRenameDialog = false
                     },
                     enabled = newName.isNotBlank(),
-                ) {
-                    Text("Salvar")
-                }
+                ) { Text("Salvar") }
             },
             dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancelar")
-                }
+                TextButton(onClick = { showRenameDialog = false }) { Text("Cancelar") }
             },
         )
     }
@@ -424,14 +553,10 @@ fun CloudSourceDetailView(
                         onDeleteSource()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text("Excluir")
-                }
+                ) { Text("Excluir") }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancelar")
-                }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
             },
         )
     }
@@ -473,9 +598,7 @@ fun CloudSourceDetailView(
                             Text("Copiar")
                         }
                         Button(
-                            onClick = {
-                                shareText(context, exportPreviewTitle.orEmpty(), exportPreviewBody)
-                            },
+                            onClick = { shareText(context, exportPreviewTitle.orEmpty(), exportPreviewBody) },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -486,9 +609,7 @@ fun CloudSourceDetailView(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { exportPreviewTitle = null }) {
-                    Text("Fechar")
-                }
+                TextButton(onClick = { exportPreviewTitle = null }) { Text("Fechar") }
             },
         )
     }
@@ -497,6 +618,7 @@ fun CloudSourceDetailView(
 @Composable
 private fun CloudChannelRowCard(
     channel: CloudSourceChannel,
+    normalizedCategory: String,
     isChecking: Boolean,
     onPlay: () -> Unit,
     onInspect: () -> Unit,
@@ -569,14 +691,12 @@ private fun CloudChannelRowCard(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         FormatTag(
-                            text = if (channel.hasStream) {
-                                channel.quality.ifEmpty { "STREAM" }
-                            } else "CATÁLOGO",
+                            text = if (channel.hasStream) channel.quality.ifEmpty { "STREAM" } else "CATÁLOGO",
                             containerColor = accent.copy(alpha = 0.16f),
                             contentColor = accent,
                         )
+                        FormatTag(text = normalizedCategory)
                         if (channel.country.isNotBlank()) FormatTag(text = channel.country)
-                        if (channel.category.isNotBlank()) FormatTag(text = channel.category)
                         if (channel.latencyMs > 0L) FormatTag(text = "${channel.latencyMs}ms")
                     }
                 }

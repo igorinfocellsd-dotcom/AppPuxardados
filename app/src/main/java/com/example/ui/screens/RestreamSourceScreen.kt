@@ -148,7 +148,7 @@ fun RestreamSourceScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Sair da conta Google",
+                            contentDescription = "Sair da conta",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -186,7 +186,7 @@ fun RestreamSourceScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = if (userEmail.isNotBlank()) "Sincronizado: $userEmail" else "Sincronizado com sua conta Google",
+                                    text = if (userEmail.isNotBlank()) "Conta: $userEmail" else "Sincronizado com sua conta na nuvem",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

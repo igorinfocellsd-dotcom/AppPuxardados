@@ -21,7 +21,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Configure pre-installed Android SDK
+      - name: Configure Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -37,12 +37,16 @@ jobs:
           fi
 
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-37.0"
-          "$SDKMANAGER" "build-tools;37.0.0" || "$SDKMANAGER" "build-tools;36.0.0"
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" || "$SDKMANAGER" --install "platform-tools" "platforms;android-37" || true
+          "$SDKMANAGER" --install "build-tools;37.0.0" || "$SDKMANAGER" --install "build-tools;36.0.0" || true
 
           if [ -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
             ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
           fi
+          echo "Installed platforms:"
+          ls -la "$SDK_ROOT/platforms" || true
+          echo "Installed build-tools:"
+          ls -la "$SDK_ROOT/build-tools" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -66,9 +70,15 @@ jobs:
           fi
 
       - name: Build Debug APK
+        env:
+          JAVA_OPTS: "-Xmx3g"
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

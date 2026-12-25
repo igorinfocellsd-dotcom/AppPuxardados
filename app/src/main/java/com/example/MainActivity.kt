@@ -74,13 +74,11 @@ import com.example.data.InternetScannerService
 import com.example.data.RestreamChannel
 import com.example.data.StreamRepository
 import com.example.ui.MainViewModel
-import com.example.ui.components.AuthCanceledException
 import com.example.ui.components.AuthScreen
 import com.example.ui.components.CyberHudBackdrop
-import com.example.ui.components.attemptAutoSignIn
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.shareText
-import com.example.ui.components.signOutGoogle
+import com.example.ui.components.signOutAccount
 import com.example.ui.screens.CaptureScreen
 import com.example.ui.screens.CodesScreen
 import com.example.ui.screens.CreateCloudSourceDialog
@@ -106,7 +104,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
-            var authChecking by remember { mutableStateOf(currentUser == null) }
             var signInLoading by remember { mutableStateOf(false) }
             var signInError by remember { mutableStateOf<String?>(null) }
 
@@ -118,46 +115,27 @@ class MainActivity : ComponentActivity() {
                 onDispose { Firebase.auth.removeAuthStateListener(listener) }
             }
 
-            LaunchedEffect(Unit) {
-                if (Firebase.auth.currentUser == null) {
-                    val autoUser = attemptAutoSignIn(context)
-                    if (autoUser != null) currentUser = autoUser
-                }
-                authChecking = false
-            }
-
             StreamPulseTheme(darkTheme = true) {
                 val user = currentUser
                 when {
-                    authChecking -> {
-                        CyberHudBackdrop {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-
                     user == null -> {
                         AuthScreen(
                             isLoading = signInLoading,
                             errorMessage = signInError,
-                            onStartSignIn = {
+                            onStartAuth = {
                                 signInLoading = true
                                 signInError = null
                             },
-                            onSignInResult = { result ->
+                            onAuthResult = { result ->
                                 signInLoading = false
                                 result.onSuccess { signedIn ->
                                     currentUser = signedIn
                                     signInError = null
                                 }.onFailure { err ->
-                                    if (err is AuthCanceledException) {
-                                        signInError = null
-                                    } else {
-                                        signInError = err.localizedMessage ?: "Falha no login Google."
-                                    }
+                                    signInError = err.localizedMessage ?: "Falha na autenticação."
                                 }
                             },
+                            onValidationError = { msg -> signInError = msg },
                         )
                     }
 
@@ -185,7 +163,7 @@ class MainActivity : ComponentActivity() {
                                     userEmail = user.email.orEmpty(),
                                     onSignOut = {
                                         scope.launch {
-                                            signOutGoogle(context)
+                                            signOutAccount()
                                             currentUser = null
                                         }
                                     },

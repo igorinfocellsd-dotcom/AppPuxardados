@@ -1,11 +1,8 @@
 package com.example.ui.components
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.util.Log
+import android.util.Patterns
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,48 +14,52 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.ClearCredentialStateRequest
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.credentials.exceptions.GetCredentialException
-import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -66,95 +67,72 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
-tailrec fun Context?.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-suspend fun attemptAutoSignIn(context: Context): FirebaseUser? {
-    if (Firebase.auth.currentUser != null) return Firebase.auth.currentUser
-    val activity = context.findActivity() ?: return null
-    val webClientId = context.getString(R.string.default_web_client_id)
-    val credentialManager = CredentialManager.create(activity)
-    val option = GetGoogleIdOption.Builder()
-        .setFilterByAuthorizedAccounts(true)
-        .setAutoSelectEnabled(true)
-        .setServerClientId(webClientId)
-        .build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(option)
-        .build()
-
-    return try {
-        val response = credentialManager.getCredential(activity, request)
-        val credential = response.credential
-        if (credential is CustomCredential &&
-            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-        ) {
-            val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-            val firebaseCred = GoogleAuthProvider.getCredential(token, null)
-            Firebase.auth.signInWithCredential(firebaseCred).await().user
-        } else null
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: NoCredentialException) {
-        null
-    } catch (_: GetCredentialCancellationException) {
-        null
-    } catch (e: GetCredentialException) {
-        Log.w("Auth", "Auto sign-in skipped: ${e.message}")
-        null
-    } catch (e: Exception) {
-        Log.w("Auth", "Auto sign-in error: ${e.message}")
-        null
-    }
-}
-
-suspend fun performGoogleSignIn(context: Context): Result<FirebaseUser> {
-    val activity = context.findActivity()
-        ?: return Result.failure(IllegalStateException("Não foi possível acessar a tela ativa."))
-    val webClientId = context.getString(R.string.default_web_client_id)
-    val credentialManager = CredentialManager.create(activity)
-    val option = GetSignInWithGoogleOption.Builder(serverClientId = webClientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(option)
-        .build()
-
-    return try {
-        val response = credentialManager.getCredential(activity, request)
-        val credential = response.credential
-        if (credential is CustomCredential &&
-            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-        ) {
-            val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-            val firebaseCred = GoogleAuthProvider.getCredential(token, null)
-            val user = Firebase.auth.signInWithCredential(firebaseCred).await().user
-                ?: return Result.failure(IllegalStateException("Falha ao autenticar no Firebase."))
-            Result.success(user)
-        } else {
-            Result.failure(IllegalStateException("Credencial Google inválida."))
+private fun mapFirebaseAuthError(error: Exception): String {
+    if (error is FirebaseAuthException) {
+        return when (error.errorCode) {
+            "ERROR_INVALID_EMAIL" -> "E-mail inválido. Verifique o endereço digitado."
+            "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> "E-mail ou senha incorretos."
+            "ERROR_USER_NOT_FOUND" -> "Conta não encontrada. Cadastre-se na aba Criar Conta."
+            "ERROR_EMAIL_ALREADY_IN_USE" -> "Este e-mail já está em uso. Acesse pela aba Entrar."
+            "ERROR_WEAK_PASSWORD" -> "A senha deve ter pelo menos 6 caracteres."
+            "ERROR_TOO_MANY_REQUESTS" -> "Muitas tentativas. Aguarde alguns minutos e tente novamente."
+            "ERROR_OPERATION_NOT_ALLOWED" -> "Ative o login por E-mail/Senha no Console do Firebase (Authentication → Sign-in method)."
+            "ERROR_USER_DISABLED" -> "Esta conta foi desativada."
+            else -> error.localizedMessage ?: "Erro de autenticação (${error.errorCode})."
         }
+    }
+    return error.localizedMessage ?: "Falha de conexão. Verifique sua internet."
+}
+
+suspend fun signInWithEmail(email: String, password: String): Result<FirebaseUser> {
+    return try {
+        val result = Firebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
+        val user = result.user
+            ?: return Result.failure(IllegalStateException("Não foi possível iniciar a sessão."))
+        Result.success(user)
     } catch (e: CancellationException) {
         throw e
-    } catch (e: GetCredentialCancellationException) {
-        Log.w("Auth", "Sign-in canceled by user")
-        Result.failure(AuthCanceledException())
-    } catch (e: GetCredentialException) {
-        Log.e("Auth", "Credential error: ${e.message}", e)
-        Result.failure(IllegalStateException("Erro no login Google: ${e.localizedMessage ?: "tente novamente"}"))
     } catch (e: Exception) {
-        Log.e("Auth", "Sign-in failed: ${e.message}", e)
-        Result.failure(e)
+        Log.e("Auth", "Email sign-in error", e)
+        Result.failure(IllegalStateException(mapFirebaseAuthError(e)))
     }
 }
 
-class AuthCanceledException : Exception("Login cancelado.")
+suspend fun registerWithEmail(name: String, email: String, password: String): Result<FirebaseUser> {
+    return try {
+        val result = Firebase.auth.createUserWithEmailAndPassword(email.trim(), password).await()
+        val user = result.user
+            ?: return Result.failure(IllegalStateException("Não foi possível criar a conta."))
+        val cleanName = name.trim()
+        if (cleanName.isNotEmpty()) {
+            runCatching {
+                val req = UserProfileChangeRequest.Builder().setDisplayName(cleanName).build()
+                user.updateProfile(req).await()
+            }
+        }
+        Result.success(user)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("Auth", "Email sign-up error", e)
+        Result.failure(IllegalStateException(mapFirebaseAuthError(e)))
+    }
+}
 
-suspend fun signOutGoogle(context: Context) {
-    val credentialManager = CredentialManager.create(context)
+suspend fun sendPasswordReset(email: String): Result<Unit> {
+    return try {
+        Firebase.auth.sendPasswordResetEmail(email.trim()).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("Auth", "Password reset error", e)
+        Result.failure(IllegalStateException(mapFirebaseAuthError(e)))
+    }
+}
+
+suspend fun signOutAccount() {
     withContext(NonCancellable) {
-        runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
         Firebase.auth.signOut()
     }
 }
@@ -163,38 +141,73 @@ suspend fun signOutGoogle(context: Context) {
 fun AuthScreen(
     isLoading: Boolean,
     errorMessage: String?,
-    onStartSignIn: () -> Unit,
-    onSignInResult: (Result<FirebaseUser>) -> Unit,
+    onStartAuth: () -> Unit,
+    onAuthResult: (Result<FirebaseUser>) -> Unit,
+    onValidationError: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var isSignUp by remember { mutableStateOf(false) }
+    var displayName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        infoMessage = null
+        val trimmedEmail = email.trim()
+        if (!Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
+            onValidationError("Digite um endereço de e-mail válido.")
+            return
+        }
+        if (password.length < 6) {
+            onValidationError("A senha precisa ter pelo menos 6 caracteres.")
+            return
+        }
+        if (isSignUp && password != confirmPassword) {
+            onValidationError("As senhas não coincidem.")
+            return
+        }
+
+        onStartAuth()
+        scope.launch {
+            val result = if (isSignUp) {
+                registerWithEmail(displayName, trimmedEmail, password)
+            } else {
+                signInWithEmail(trimmedEmail, password)
+            }
+            onAuthResult(result)
+        }
+    }
 
     CyberHudBackdrop {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 460.dp),
+                    .widthIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                    modifier = Modifier.size(88.dp),
+                    modifier = Modifier.size(76.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Radar,
                             contentDescription = "StreamPulse",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(38.dp),
                         )
                     }
                 }
@@ -215,7 +228,7 @@ fun AuthScreen(
                         ) {
                             LiveBeaconDot(color = MaterialTheme.colorScheme.secondary, size = 7.dp)
                             Text(
-                                text = "CLOUD RESTREAM • ONLINE",
+                                text = "CLOUD RESTREAM • E-MAIL & SENHA",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                                 fontWeight = FontWeight.Bold,
@@ -230,10 +243,33 @@ fun AuthScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Conecte sua conta Google para criar e ativar fontes separadas na nuvem com sincronização em tempo real.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Entre com seu e-mail e senha para acessar suas fontes ativas na nuvem organizadas por categoria.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
+                    )
+                }
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !isSignUp,
+                        onClick = {
+                            isSignUp = false
+                            infoMessage = null
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        label = { Text("Entrar") },
+                        modifier = Modifier.testTag("auth_tab_login"),
+                    )
+                    SegmentedButton(
+                        selected = isSignUp,
+                        onClick = {
+                            isSignUp = true
+                            infoMessage = null
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        label = { Text("Criar Conta") },
+                        modifier = Modifier.testTag("auth_tab_signup"),
                     )
                 }
 
@@ -245,161 +281,187 @@ fun AuthScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        FeatureRow(
-                            icon = Icons.Filled.CloudDone,
-                            color = MaterialTheme.colorScheme.primary,
-                            title = "Fontes Ativas na Nuvem",
-                            subtitle = "Substitui o servidor local por coleções vivas no Cloud Firestore.",
-                        )
-                        FeatureRow(
-                            icon = Icons.Filled.Hub,
-                            color = MaterialTheme.colorScheme.secondary,
-                            title = "Criação Separada por Escopo",
-                            subtitle = "Monte fontes independentes por país, categoria ou varredura.",
-                        )
-                        FeatureRow(
-                            icon = Icons.Filled.VerifiedUser,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            title = "Acesso Isolado e Seguro",
-                            subtitle = "Somente sua conta Google lê e gerencia suas fontes criadas.",
-                        )
-                    }
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                        if (isSignUp) {
+                            OutlinedTextField(
+                                value = displayName,
+                                onValueChange = { displayName = it.take(60) },
+                                label = { Text("Nome (opcional)") },
+                                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                                singleLine = true,
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_name_input"),
                             )
                         }
-                    }
-                }
 
-                Button(
-                    onClick = {
-                        onStartSignIn()
-                        scope.launch {
-                            val result = performGoogleSignIn(context)
-                            onSignInResult(result)
-                        }
-                    },
-                    enabled = !isLoading,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("google_sign_in_button"),
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Text(
-                            text = "Conectando...",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    } else {
-                        Box(
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("E-mail") },
+                            placeholder = { Text("voce@exemplo.com") },
+                            leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next,
+                            ),
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color.White, Color(0xFFE0F7FA))
+                                .fillMaxWidth()
+                                .testTag("auth_email_input"),
+                        )
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Senha") },
+                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (passwordVisible) "Ocultar senha" else "Mostrar senha",
                                     )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = if (isSignUp) ImeAction.Next else ImeAction.Done,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_password_input"),
+                        )
+
+                        if (isSignUp) {
+                            OutlinedTextField(
+                                value = confirmPassword,
+                                onValueChange = { confirmPassword = it },
+                                label = { Text("Confirmar senha") },
+                                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                singleLine = true,
+                                enabled = !isLoading,
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done,
                                 ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "G",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF0A1628),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_confirm_password_input"),
                             )
                         }
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Text(
-                            text = "Entrar com Google",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
+
+                        if (!errorMessage.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+
+                        if (!infoMessage.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = infoMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = { submit() },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("auth_submit_button"),
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(if (isSignUp) "Criando conta..." else "Entrando...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudDone,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = if (isSignUp) "Criar Conta na Nuvem" else "Entrar na Nuvem",
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+
+                        if (!isSignUp) {
+                            TextButton(
+                                onClick = {
+                                    val trimmedEmail = email.trim()
+                                    if (!Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
+                                        onValidationError("Informe seu e-mail acima para recuperar a senha.")
+                                        return@TextButton
+                                    }
+                                    scope.launch {
+                                        sendPasswordReset(trimmedEmail)
+                                            .onSuccess {
+                                                infoMessage = "E-mail de redefinição enviado para $trimmedEmail."
+                                            }
+                                            .onFailure { err ->
+                                                onValidationError(err.localizedMessage ?: "Falha ao enviar e-mail.")
+                                            }
+                                    }
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            ) {
+                                Text("Esqueci minha senha")
+                            }
+                        }
                     }
                 }
 
                 Text(
-                    text = "Canais fechados exibem apenas metadados oficiais de catálogo. Streams reproduzíveis vêm exclusivamente de fontes públicas abertas ou inseridas por você.",
+                    text = "Suas fontes ficam ativas e isoladas na nuvem (Cloud Firestore). Canais fechados exibem apenas metadados oficiais de catálogo.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun FeatureRow(
-    icon: ImageVector,
-    color: Color,
-    title: String,
-    subtitle: String,
-) {
-    Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(color.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

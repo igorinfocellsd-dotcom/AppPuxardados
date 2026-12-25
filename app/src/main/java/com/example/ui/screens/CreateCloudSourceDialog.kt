@@ -101,7 +101,7 @@ fun CreateCloudSourceDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Cada fonte é criada separadamente no Cloud Firestore, fica ativa na nuvem e sincroniza automaticamente na sua conta.",
+                    text = "Cada fonte é criada separadamente na nuvem com todos os canais organizados automaticamente por categoria (Notícias, Esportes, Filmes, etc.).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -98,6 +98,14 @@ class CloudSourceRepository(context: Context) {
         val filteredItems = items
             .filter { includeClosedMeta || (it.hasPublicStream && isValidHttpUrl(it.url)) }
             .distinctBy { if (it.hasPublicStream && it.url.isNotBlank()) it.url else "${it.channelId}_${it.name}" }
+            .sortedWith(
+                compareBy(
+                    { ChannelCategoryCatalog.sortKey(ChannelCategoryCatalog.normalize(it.category)) },
+                    { ChannelCategoryCatalog.normalize(it.category).lowercase() },
+                    { !it.hasPublicStream },
+                    { it.name.lowercase() },
+                )
+            )
             .take(maxChannels.coerceIn(1, 1500))
 
         val openCount = filteredItems.count { it.hasPublicStream && isValidHttpUrl(it.url) }
@@ -368,7 +376,7 @@ class CloudSourceRepository(context: Context) {
             "name" to item.name.trim().take(120).ifEmpty { "Canal TV" },
             "code" to StreamUtils.generateRestreamCode().take(24),
             "streamUrl" to validUrl,
-            "category" to item.category.substringBefore(',').trim().take(60).ifEmpty { "TV" },
+            "category" to ChannelCategoryCatalog.normalize(item.category).take(60),
             "country" to item.country.trim().uppercase().take(16),
             "tvgId" to item.channelId.trim().take(120),
             "logoUrl" to item.logoUrl.trim().take(600),
