@@ -1,0 +1,6 @@
+{
+  "name": "StreamPulse",
+  "description": "Sistema mobile de códigos restream, captura de links M3U8 na web, inspeção HLS e player integrado.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
