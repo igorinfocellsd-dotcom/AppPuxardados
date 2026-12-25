@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -90,6 +91,7 @@ fun DashboardScreen(
     onNavigateCodes: () -> Unit,
     onOpenNewCode: () -> Unit,
     onOpenImportM3u: () -> Unit,
+    onOpenVault: () -> Unit,
     onCheckAll: () -> Unit,
     onPlayChannel: (RestreamChannel) -> Unit,
     onInspectUrl: (String) -> Unit,
@@ -142,15 +144,27 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(
-                        onClick = onToggleTheme,
-                        modifier = Modifier.testTag("toggle_theme_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                            contentDescription = stringResource(R.string.cd_toggle_theme),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onOpenVault,
+                            modifier = Modifier.testTag("dashboard_open_vault_icon"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Abrir Cofre M3U+",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier.testTag("toggle_theme_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = stringResource(R.string.cd_toggle_theme),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -327,6 +341,53 @@ fun DashboardScreen(
                             text = "$cloudSourceCount",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HudCard(
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    onClick = onOpenVault,
+                    modifier = Modifier.fillMaxWidth().testTag("dashboard_vault_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.size(40.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cofre M3U+ • Área Restrita",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Cole sua lista M3U Plus para extrair links diretos, IPs e enviar para fontes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        CyberChipBadge(
+                            text = "PIN",
+                            accent = MaterialTheme.colorScheme.tertiary,
                         )
                     }
                 }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.DataObject
@@ -83,6 +84,7 @@ fun RestreamSourceScreen(
     onOpenWebsite: (String) -> Unit,
     onDeleteChannel: (CloudSource, CloudSourceChannel) -> Unit,
     onExportAllCatalogMetadata: (String) -> Unit,
+    onOpenVault: () -> Unit,
     onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -150,15 +152,27 @@ fun RestreamSourceScreen(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("source_sign_out_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Sair da conta",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onOpenVault,
+                            modifier = Modifier.testTag("source_open_vault_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Abrir Cofre M3U+",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                        IconButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("source_sign_out_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Sair da conta",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

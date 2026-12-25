@@ -93,6 +93,7 @@ import com.example.ui.screens.InspectorScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.RestreamChannelDialog
 import com.example.ui.screens.RestreamSourceScreen
+import com.example.ui.screens.VaultScreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StreamPulseTheme
 import com.google.firebase.Firebase
@@ -306,6 +307,7 @@ private fun StreamPulseApp(
     var editingChannel by remember { mutableStateOf<RestreamChannel?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showVaultScreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -331,6 +333,24 @@ private fun StreamPulseApp(
             onSaveToCodes = { url, title -> viewModel.requestSaveDialog(url, title) },
             onShowMessage = viewModel::showMessage,
         )
+        return
+    }
+
+    if (showVaultScreen) {
+        CyberHudBackdrop {
+            VaultScreen(
+                cloudSources = cloudSources,
+                onBack = { showVaultScreen = false },
+                onPlayStream = { title, url, category ->
+                    viewModel.openPlayer(title, url, category = category, isLive = false)
+                },
+                onInspectUrl = { url ->
+                    showVaultScreen = false
+                    viewModel.inspectUrl(url, switchToTab = true)
+                },
+                onShowMessage = viewModel::showMessage,
+            )
+        }
         return
     }
 
@@ -429,6 +449,7 @@ private fun StreamPulseApp(
                                     showChannelDialog = true
                                 },
                                 onOpenImportM3u = { showImportDialog = true },
+                                onOpenVault = { showVaultScreen = true },
                                 onCheckAll = viewModel::checkAllChannels,
                                 onPlayChannel = { ch ->
                                     viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
@@ -511,6 +532,7 @@ private fun StreamPulseApp(
                                 onOpenWebsite = { url -> viewModel.openInBrowser(url) },
                                 onDeleteChannel = viewModel::deleteCloudChannel,
                                 onExportAllCatalogMetadata = viewModel::exportFullCatalogMetadata,
+                                onOpenVault = { showVaultScreen = true },
                                 onSignOut = onSignOut,
                                 onShowMessage = viewModel::showMessage,
                             )
