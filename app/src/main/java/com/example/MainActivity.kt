@@ -92,6 +92,7 @@ import com.example.ui.screens.RestreamSourceScreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StreamPulseTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -103,21 +104,101 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
-            var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+            var firebaseInitError by remember {
+                mutableStateOf<String?>(
+                    try {
+                        if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+                            FirebaseApp.initializeApp(context.applicationContext)
+                        }
+                        if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+                            "Firebase não configurado neste APK (google-services.json ausente ou inválido)."
+                        } else {
+                            // Verify Auth instance can initialize cleanly
+                            Firebase.auth
+                            null
+                        }
+                    } catch (e: Throwable) {
+                        e.localizedMessage ?: e::class.java.simpleName
+                    }
+                )
+            }
+            var currentUser by remember {
+                mutableStateOf<FirebaseUser?>(
+                    if (firebaseInitError == null) {
+                        runCatching { Firebase.auth.currentUser }.getOrNull()
+                    } else null
+                )
+            }
             var signInLoading by remember { mutableStateOf(false) }
             var signInError by remember { mutableStateOf<String?>(null) }
 
-            DisposableEffect(Unit) {
-                val listener = FirebaseAuth.AuthStateListener { auth ->
-                    currentUser = auth.currentUser
+            DisposableEffect(firebaseInitError) {
+                if (firebaseInitError != null) {
+                    onDispose { }
+                } else {
+                    val auth = runCatching { Firebase.auth }.getOrNull()
+                    val listener = FirebaseAuth.AuthStateListener { a ->
+                        currentUser = a.currentUser
+                    }
+                    auth?.addAuthStateListener(listener)
+                    onDispose { auth?.removeAuthStateListener(listener) }
                 }
-                Firebase.auth.addAuthStateListener(listener)
-                onDispose { Firebase.auth.removeAuthStateListener(listener) }
             }
 
             StreamPulseTheme(darkTheme = true) {
+                val initErr = firebaseInitError
                 val user = currentUser
                 when {
+                    initErr != null -> {
+                        CyberHudBackdrop {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = "Erro ao iniciar nuvem",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                        Text(
+                                            text = initErr,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Button(
+                                            onClick = {
+                                                firebaseInitError = try {
+                                                    if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+                                                        FirebaseApp.initializeApp(context.applicationContext)
+                                                    }
+                                                    Firebase.auth
+                                                    null
+                                                } catch (e: Throwable) {
+                                                    e.localizedMessage ?: e::class.java.simpleName
+                                                }
+                                            },
+                                        ) {
+                                            Text("Tentar novamente")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     user == null -> {
                         AuthScreen(
                             isLoading = signInLoading,

@@ -53,7 +53,8 @@ fun CyberHudBackdrop(
             .background(bg),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 42.dp.toPx()
+            if (size.width <= 1f || size.height <= 1f) return@Canvas
+            val step = 42.dp.toPx().coerceAtLeast(16f)
             val gridColor = cyan.copy(alpha = 0.045f)
 
             var x = 0f
@@ -77,32 +78,31 @@ fun CyberHudBackdrop(
                 y += step
             }
 
-            // Subtle ambient orbital glow top-right
+            val topRadius = (size.width * 0.72f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(cyan.copy(alpha = 0.14f), Color.Transparent),
                     center = Offset(size.width * 0.9f, size.height * 0.08f),
-                    radius = size.width * 0.72f,
+                    radius = topRadius,
                 ),
                 center = Offset(size.width * 0.9f, size.height * 0.08f),
-                radius = size.width * 0.72f,
+                radius = topRadius,
             )
 
-            // Secondary violet glow bottom-left
+            val bottomRadius = (size.width * 0.65f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(violet.copy(alpha = 0.11f), Color.Transparent),
                     center = Offset(size.width * 0.1f, size.height * 0.88f),
-                    radius = size.width * 0.65f,
+                    radius = bottomRadius,
                 ),
                 center = Offset(size.width * 0.1f, size.height * 0.88f),
-                radius = size.width * 0.65f,
+                radius = bottomRadius,
             )
 
-            // Faint radar arc near top
             drawCircle(
                 color = mint.copy(alpha = 0.04f),
-                radius = size.width * 0.42f,
+                radius = (size.width * 0.42f).coerceAtLeast(1f),
                 center = Offset(size.width * 0.5f, size.height * 0.14f),
                 style = Stroke(width = 1.5f),
             )

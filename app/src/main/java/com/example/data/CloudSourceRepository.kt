@@ -15,18 +15,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 class CloudSourceRepository(context: Context) {
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.getString(R.string.firestore_database_id)
-    )
+    private val appContext = context.applicationContext
+    private val db: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+    }
 
     private fun requireUserId(): String =
         Firebase.auth.currentUser?.uid
-            ?: throw IllegalStateException("Sessão expirada. Faça login com o Google novamente.")
+            ?: throw IllegalStateException("Sessão expirada. Faça login novamente.")
 
     private fun sourcesCollection(uid: String) =
         db.collection("users").document(uid).collection("cloud_sources")
@@ -34,41 +37,53 @@ class CloudSourceRepository(context: Context) {
     private fun channelsCollection(uid: String, sourceId: String) =
         sourcesCollection(uid).document(sourceId).collection("channels")
 
-    fun observeSources(): Flow<List<CloudSource>> {
-        val uid = requireUserId()
+    fun observeSources(): Flow<List<CloudSource>> = flow {
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$uid/cloud_sources"
-        return sourcesCollection(uid)
-            .orderBy("updatedAt", Query.Direction.DESCENDING)
-            .snapshots(MetadataChanges.EXCLUDE)
-            .map { snapshot ->
-                snapshot.documents.mapNotNull { doc -> doc.toCloudSource() }
-            }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                if (error is FirebaseFirestoreException) {
-                    handleFirestoreError(error, OperationType.LIST, path)
+        emitAll(
+            sourcesCollection(uid)
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots(MetadataChanges.EXCLUDE)
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc -> doc.toCloudSource() }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    if (error is FirebaseFirestoreException) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
     }
 
-    fun observeSourceChannels(sourceId: String): Flow<List<CloudSourceChannel>> {
-        val uid = requireUserId()
+    fun observeSourceChannels(sourceId: String): Flow<List<CloudSourceChannel>> = flow {
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        if (uid.isNullOrBlank() || sourceId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$uid/cloud_sources/$sourceId/channels"
-        return channelsCollection(uid, sourceId)
-            .orderBy("name", Query.Direction.ASCENDING)
-            .limit(1000)
-            .snapshots(MetadataChanges.EXCLUDE)
-            .map { snapshot ->
-                snapshot.documents.mapNotNull { doc -> doc.toCloudSourceChannel() }
-            }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                if (error is FirebaseFirestoreException) {
-                    handleFirestoreError(error, OperationType.LIST, path)
+        emitAll(
+            channelsCollection(uid, sourceId)
+                .orderBy("name", Query.Direction.ASCENDING)
+                .limit(1000)
+                .snapshots(MetadataChanges.EXCLUDE)
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc -> doc.toCloudSourceChannel() }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    if (error is FirebaseFirestoreException) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
     }
 
     suspend fun createSourceWithChannels(
