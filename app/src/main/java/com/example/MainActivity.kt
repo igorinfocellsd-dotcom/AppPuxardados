@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
                             FirebaseApp.initializeApp(context.applicationContext)
                         }
                         if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
-                            "Firebase não configurado neste APK (google-services.json ausente ou inválido)."
+                            "Firebase não configurado neste APK. Adicione app/google-services.json (ou o secret GOOGLE_SERVICES_JSON no GitHub Actions) e gere o APK novamente."
                         } else {
                             // Verify Auth instance can initialize cleanly
                             Firebase.auth
