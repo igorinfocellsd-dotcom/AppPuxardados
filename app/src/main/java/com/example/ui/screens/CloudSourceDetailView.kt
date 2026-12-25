@@ -78,6 +78,7 @@ import com.example.data.M3uImportTester
 import com.example.ui.components.AutoCaptureControlCard
 import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
+import com.example.ui.components.ExternalPublishCard
 import com.example.ui.components.FormatTag
 import com.example.ui.components.HudCard
 import com.example.ui.components.LiveBeaconDot
@@ -335,6 +336,14 @@ fun CloudSourceDetailView(
 
             item {
                 M3u8ExternalPlayerCard(
+                    source = source,
+                    channels = channels,
+                    onShowMessage = onShowMessage,
+                )
+            }
+
+            item {
+                ExternalPublishCard(
                     source = source,
                     channels = channels,
                     onShowMessage = onShowMessage,

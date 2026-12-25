@@ -101,11 +101,29 @@ fun CyberHudBackdrop(
             )
 
             drawCircle(
-                color = mint.copy(alpha = 0.04f),
+                color = mint.copy(alpha = 0.055f),
                 radius = (size.width * 0.42f).coerceAtLeast(1f),
                 center = Offset(size.width * 0.5f, size.height * 0.14f),
                 style = Stroke(width = 1.5f),
             )
+            drawCircle(
+                color = cyan.copy(alpha = 0.04f),
+                radius = (size.width * 0.58f).coerceAtLeast(1f),
+                center = Offset(size.width * 0.5f, size.height * 0.14f),
+                style = Stroke(width = 1f),
+            )
+            // Subtle holographic scanlines
+            val scanStep = 14.dp.toPx().coerceAtLeast(8f)
+            var sy = 0f
+            while (sy < size.height) {
+                drawLine(
+                    color = cyan.copy(alpha = 0.015f),
+                    start = Offset(0f, sy),
+                    end = Offset(size.width, sy),
+                    strokeWidth = 1f,
+                )
+                sy += scanStep
+            }
         }
         content()
     }
@@ -153,8 +171,13 @@ fun HudCard(
     } else Modifier
 
     val shape = RoundedCornerShape(18.dp)
-    val border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
-    val containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    val border = BorderStroke(
+        width = 1.dp,
+        brush = Brush.linearGradient(
+            colors = listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.14f), accent.copy(alpha = 0.34f)),
+        ),
+    )
+    val containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
 
     if (onClick != null) {
         Surface(

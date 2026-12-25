@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.CapturedStream
@@ -59,6 +61,9 @@ import com.example.data.PublicTestCatalog
 import com.example.data.QuickBookmark
 import com.example.data.RestreamChannel
 import com.example.data.StreamStatus
+import com.example.service.AutoCaptureController
+import com.example.service.M3u8HttpLinkServer
+import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
 import com.example.ui.components.FormatTag
 import com.example.ui.components.HudCard
@@ -95,6 +100,8 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val autoCaptureState by AutoCaptureController.state.collectAsStateWithLifecycle()
+    val m3u8ServerState by M3u8HttpLinkServer.state.collectAsStateWithLifecycle()
     val onlineCount = channels.count { it.statusEnum() == StreamStatus.ONLINE }
     val avgLatency = channels.filter { it.latencyMs > 0L }
         .takeIf { it.isNotEmpty() }
@@ -169,9 +176,9 @@ fun DashboardScreen(
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xE80A0E14),
-                                        Color(0xB80A0E14),
-                                        Color(0x450A0E14),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.74f),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.28f),
                                     )
                                 )
                             ),
@@ -182,30 +189,38 @@ fun DashboardScreen(
                             .padding(20.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(999.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(999.dp),
                             ) {
-                                LiveBeaconDot(color = MaterialTheme.colorScheme.secondary, size = 6.dp)
-                                Text(
-                                    text = "NUVEM FIRESTORE • $cloudSourceCount FONTE(S)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    LiveBeaconDot(color = MaterialTheme.colorScheme.secondary, size = 6.dp)
+                                    Text(
+                                        text = "NUVEM • $cloudSourceCount FONTE(S)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+                            }
+                            if (autoCaptureState.isRunning) {
+                                CyberChipBadge(text = "24H ON", accent = MaterialTheme.colorScheme.primary)
+                            }
+                            if (m3u8ServerState.isRunning) {
+                                CyberChipBadge(text = "M3U8 ON", accent = MaterialTheme.colorScheme.tertiary)
                             }
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Capture, teste e gerencie\ncódigos M3U8 em segundos",
+                                text = "Capture, teste e transmita\nfontes globais na nuvem",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color(0xFFEFF6FF),
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Surface(
@@ -235,7 +250,7 @@ fun DashboardScreen(
                                 Surface(
                                     onClick = onNavigateGlobalScan,
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color(0xCC111822),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
                                     modifier = Modifier.testTag("hero_global_scan_button"),
                                 ) {
@@ -251,9 +266,9 @@ fun DashboardScreen(
                                             modifier = Modifier.size(17.dp),
                                         )
                                         Text(
-                                            text = "Varredura Geral",
+                                            text = "Radar Mundial",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = Color(0xFFEFF6FF),
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }

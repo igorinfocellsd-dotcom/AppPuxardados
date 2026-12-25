@@ -16,6 +16,7 @@ import com.example.MainActivity
 import com.example.data.CaptureQualityFilter
 import com.example.data.CatalogAccessFilter
 import com.example.data.CloudSourceRepository
+import com.example.data.ExternalPlaylistPublisher
 import com.example.data.InternetScannerService
 import com.example.data.M3u8LinkExporter
 import com.example.data.ScannedStreamItem
@@ -269,6 +270,9 @@ class AutoCaptureService : Service() {
                 val sourceSnap = cloudRepo.getSourceSnapshot(sourceId)
                 if (sourceSnap != null && updatedChannels.isNotEmpty()) {
                     M3u8HttpLinkServer.updatePlaylist(applicationContext, sourceSnap, updatedChannels)
+                    runCatching {
+                        ExternalPlaylistPublisher.publishIfConfigured(applicationContext, sourceSnap, updatedChannels)
+                    }
                     lastUri = runCatching {
                         M3u8LinkExporter.getOrCreateUri(applicationContext, sourceSnap, updatedChannels).toString()
                     }.getOrDefault(lastUri)

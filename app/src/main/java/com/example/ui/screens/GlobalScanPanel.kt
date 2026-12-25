@@ -71,8 +71,11 @@ import com.example.data.ScanProgress
 import com.example.data.ScannedStreamItem
 import com.example.data.TvCatalogFilters
 import com.example.data.TvCatalogStats
+import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
 import com.example.ui.components.FormatTag
+import com.example.ui.components.HudCard
+import com.example.ui.components.LiveBeaconDot
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -122,10 +125,8 @@ fun GlobalScanPanel(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                HudCard(
+                    accent = if (scanProgress.isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -136,16 +137,16 @@ fun GlobalScanPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.TravelExplore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
+                            LiveBeaconDot(
+                                color = if (scanProgress.isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                size = 7.dp,
+                                active = scanProgress.isRunning,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Varredura Geral na Internet",
+                                    text = "Radar Global de Canais",
                                     style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
@@ -165,6 +166,11 @@ fun GlobalScanPanel(
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
+                            } else {
+                                CyberChipBadge(
+                                    text = "${TvCatalogFilters.countries.size} REGIÕES",
+                                    accent = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
 

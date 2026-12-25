@@ -43,12 +43,40 @@ data class CountryFilter(val code: String, val label: String)
 
 object TvCatalogFilters {
     val countries = listOf(
+        CountryFilter("ALL", "🌐 Mundo todo"),
         CountryFilter("BR", "Brasil (BR)"),
         CountryFilter("PT", "Portugal (PT)"),
+        CountryFilter("AO", "Angola (AO)"),
+        CountryFilter("MZ", "Moçambique (MZ)"),
         CountryFilter("US", "EUA (US)"),
+        CountryFilter("GB", "Reino Unido (GB)"),
+        CountryFilter("CA", "Canadá (CA)"),
         CountryFilter("ES", "Espanha (ES)"),
         CountryFilter("AR", "Argentina (AR)"),
-        CountryFilter("ALL", "Todos os países"),
+        CountryFilter("MX", "México (MX)"),
+        CountryFilter("CO", "Colômbia (CO)"),
+        CountryFilter("CL", "Chile (CL)"),
+        CountryFilter("UY", "Uruguai (UY)"),
+        CountryFilter("PE", "Peru (PE)"),
+        CountryFilter("FR", "França (FR)"),
+        CountryFilter("IT", "Itália (IT)"),
+        CountryFilter("DE", "Alemanha (DE)"),
+        CountryFilter("NL", "Holanda (NL)"),
+        CountryFilter("CH", "Suíça (CH)"),
+        CountryFilter("BE", "Bélgica (BE)"),
+        CountryFilter("IE", "Irlanda (IE)"),
+        CountryFilter("PL", "Polônia (PL)"),
+        CountryFilter("RU", "Rússia (RU)"),
+        CountryFilter("TR", "Turquia (TR)"),
+        CountryFilter("JP", "Japão (JP)"),
+        CountryFilter("KR", "Coreia do Sul (KR)"),
+        CountryFilter("IN", "Índia (IN)"),
+        CountryFilter("AU", "Austrália (AU)"),
+        CountryFilter("NZ", "Nova Zelândia (NZ)"),
+        CountryFilter("ZA", "África do Sul (ZA)"),
+        CountryFilter("AE", "Emirados Árabes (AE)"),
+        CountryFilter("SA", "Arábia Saudita (SA)"),
+        CountryFilter("EG", "Egito (EG)"),
     )
 
     val categories = listOf(
@@ -61,11 +89,20 @@ object TvCatalogFilters {
         "entertainment" to "Entretenimento",
         "music" to "Música",
         "kids" to "Infantil",
+        "animation" to "Animação",
         "documentary" to "Documentários",
         "education" to "Educação",
         "culture" to "Cultura",
         "business" to "Negócios",
         "science" to "Ciência",
+        "religious" to "Religioso",
+        "comedy" to "Comédia",
+        "cooking" to "Culinária",
+        "lifestyle" to "Estilo de Vida",
+        "travel" to "Viagens",
+        "weather" to "Clima",
+        "classic" to "Clássicos",
+        "legislative" to "Público",
     )
 }
 
@@ -77,15 +114,32 @@ data class PublicDirectorySource(
 
 object OpenDirectorySources {
     val sources = listOf(
+        PublicDirectorySource("all", "🌐 Índice Global", "https://iptv-org.github.io/iptv/index.m3u"),
         PublicDirectorySource("br", "Brasil (BR)", "https://iptv-org.github.io/iptv/countries/br.m3u"),
+        PublicDirectorySource("pt", "Portugal (PT)", "https://iptv-org.github.io/iptv/countries/pt.m3u"),
+        PublicDirectorySource("us", "EUA (US)", "https://iptv-org.github.io/iptv/countries/us.m3u"),
+        PublicDirectorySource("gb", "Reino Unido (GB)", "https://iptv-org.github.io/iptv/countries/uk.m3u"),
+        PublicDirectorySource("es", "Espanha (ES)", "https://iptv-org.github.io/iptv/countries/es.m3u"),
+        PublicDirectorySource("ar", "Argentina (AR)", "https://iptv-org.github.io/iptv/countries/ar.m3u"),
+        PublicDirectorySource("mx", "México (MX)", "https://iptv-org.github.io/iptv/countries/mx.m3u"),
+        PublicDirectorySource("fr", "França (FR)", "https://iptv-org.github.io/iptv/countries/fr.m3u"),
+        PublicDirectorySource("it", "Itália (IT)", "https://iptv-org.github.io/iptv/countries/it.m3u"),
+        PublicDirectorySource("de", "Alemanha (DE)", "https://iptv-org.github.io/iptv/countries/de.m3u"),
+        PublicDirectorySource("jp", "Japão (JP)", "https://iptv-org.github.io/iptv/countries/jp.m3u"),
+        PublicDirectorySource("pt_lang", "Idioma Português", "https://iptv-org.github.io/iptv/languages/por.m3u"),
+        PublicDirectorySource("es_lang", "Idioma Espanhol", "https://iptv-org.github.io/iptv/languages/spa.m3u"),
+        PublicDirectorySource("en_lang", "Idioma Inglês", "https://iptv-org.github.io/iptv/languages/eng.m3u"),
+        PublicDirectorySource("sports", "Esportes", "https://iptv-org.github.io/iptv/categories/sports.m3u"),
+        PublicDirectorySource("movies", "Filmes", "https://iptv-org.github.io/iptv/categories/movies.m3u"),
+        PublicDirectorySource("series", "Séries", "https://iptv-org.github.io/iptv/categories/series.m3u"),
+        PublicDirectorySource("entertainment", "Entretenimento", "https://iptv-org.github.io/iptv/categories/entertainment.m3u"),
+        PublicDirectorySource("kids", "Infantil", "https://iptv-org.github.io/iptv/categories/kids.m3u"),
         PublicDirectorySource("news", "Notícias", "https://iptv-org.github.io/iptv/categories/news.m3u"),
         PublicDirectorySource("music", "Música", "https://iptv-org.github.io/iptv/categories/music.m3u"),
-        PublicDirectorySource("science", "Ciência", "https://iptv-org.github.io/iptv/categories/science.m3u"),
         PublicDirectorySource("documentary", "Documentários", "https://iptv-org.github.io/iptv/categories/documentary.m3u"),
+        PublicDirectorySource("science", "Ciência", "https://iptv-org.github.io/iptv/categories/science.m3u"),
         PublicDirectorySource("education", "Educação", "https://iptv-org.github.io/iptv/categories/education.m3u"),
         PublicDirectorySource("culture", "Cultura", "https://iptv-org.github.io/iptv/categories/culture.m3u"),
-        PublicDirectorySource("pt_lang", "Idioma Português", "https://iptv-org.github.io/iptv/languages/por.m3u"),
-        PublicDirectorySource("all", "Índice Global", "https://iptv-org.github.io/iptv/index.m3u"),
     )
 }
 
@@ -226,7 +280,7 @@ class InternetScannerService {
         categoryId: String,
         accessFilter: CatalogAccessFilter,
         keyword: String,
-        maxResults: Int = 180,
+        maxResults: Int = 400,
         onProgress: (ScanProgress) -> Unit,
     ): Pair<List<ScannedStreamItem>, TvCatalogStats> = withContext(Dispatchers.IO) {
         val fullCatalog = if (!forceRefresh && cachedCatalog != null) {
@@ -280,7 +334,7 @@ class InternetScannerService {
         categoryId: String,
         accessFilter: CatalogAccessFilter,
         keyword: String,
-        maxResults: Int = 180,
+        maxResults: Int = 400,
     ): Pair<List<ScannedStreamItem>, TvCatalogStats>? {
         val full = cachedCatalog ?: return null
         val filtered = filterTvCatalog(full, countryCode, categoryId, accessFilter, keyword)
