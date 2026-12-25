@@ -44,8 +44,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CloudSource
 import com.example.data.CloudSourceChannel
+import com.example.service.AutoCaptureController
+import com.example.service.AutoCaptureService
 import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
 import com.example.ui.components.HudCard
@@ -102,6 +108,8 @@ fun RestreamSourceScreen(
         return
     }
 
+    val context = LocalContext.current
+    val autoCaptureState by AutoCaptureController.state.collectAsStateWithLifecycle()
     val activeSourcesCount = sources.count { it.activeState() }
     val totalCloudChannels = sources.sumOf { it.channelCount }
     val totalOpenStreams = sources.sumOf { it.openStreamCount }
@@ -278,6 +286,67 @@ fun RestreamSourceScreen(
                         icon = Icons.Filled.LiveTv,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+
+            if (autoCaptureState.isRunning) {
+                item {
+                    HudCard(
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            sources.find { it.id == autoCaptureState.targetSourceId }?.let { onSelectSource(it) }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("active_autocapture_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                LiveBeaconDot(color = MaterialTheme.colorScheme.secondary, size = 8.dp, active = true)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Captura 24h ativa • ${autoCaptureState.targetSourceCode}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "+${autoCaptureState.totalAdded} novos • ${autoCaptureState.qualityFilter.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    AutoCaptureService.stop(context)
+                                    onShowMessage("Captura 24h parada.")
+                                },
+                                modifier = Modifier.testTag("banner_stop_autocapture_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.StopCircle,
+                                    contentDescription = "Parar captura 24h",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

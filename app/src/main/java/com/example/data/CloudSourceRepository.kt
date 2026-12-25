@@ -238,6 +238,49 @@ class CloudSourceRepository(context: Context) {
         }
     }
 
+    suspend fun getSourceSnapshot(sourceId: String): CloudSource? = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull() ?: return@withContext null
+        runCatching {
+            sourcesCollection(uid).document(sourceId).get().await().toCloudSource()
+        }.getOrNull()
+    }
+
+    suspend fun getSourceChannelsSnapshot(sourceId: String): List<CloudSourceChannel> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull() ?: return@withContext emptyList()
+        runCatching {
+            channelsCollection(uid, sourceId)
+                .limit(1500)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { it.toCloudSourceChannel() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun addVerifiedChannelsToSourceById(
+        sourceId: String,
+        items: List<ScannedStreamItem>,
+    ): Result<Pair<Int, List<CloudSourceChannel>>> = withContext(Dispatchers.IO) {
+        val source = getSourceSnapshot(sourceId)
+            ?: return@withContext Result.failure(IllegalStateException("Fonte selecionada não encontrada na nuvem."))
+        val existingChannels = getSourceChannelsSnapshot(sourceId)
+        val existingKeys = existingChannels.map { ch ->
+            if (ch.hasStream && ch.streamUrl.isNotBlank()) ch.streamUrl else "${ch.tvgId}_${ch.name}"
+        }.toSet()
+        val addResult = addChannelsToSource(
+            source = source,
+            items = items,
+            includeClosedMeta = false,
+            existingChannelKeys = existingKeys,
+        )
+        if (addResult.isFailure) {
+            return@withContext Result.failure(addResult.exceptionOrNull() ?: IllegalStateException("Falha ao salvar canais."))
+        }
+        val addedCount = addResult.getOrDefault(0)
+        val updatedChannels = if (addedCount > 0) getSourceChannelsSnapshot(sourceId) else existingChannels
+        Result.success(addedCount to updatedChannels)
+    }
+
     suspend fun toggleSourceStatus(source: CloudSource): Result<CloudSourceStatus> = withContext(Dispatchers.IO) {
         val uid = try {
             requireUserId()

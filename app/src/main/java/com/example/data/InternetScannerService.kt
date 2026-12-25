@@ -129,6 +129,66 @@ data class ScanProgress(
     val statusText: String = "",
 )
 
+enum class CaptureQualityFilter(val label: String, val minHeight: Int) {
+    ALL_ONLINE("Todos online", 0),
+    HD_720("HD+ (720p+)", 720),
+    FHD_1080("Full HD+ (1080p+)", 1080),
+}
+
+object StreamQualityUtils {
+    private val resolutionRegex = Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
+    private val heightLabelRegex = Regex("""(\d{3,4})\s*[pi]""", RegexOption.IGNORE_CASE)
+    private val bandwidthRegex = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
+
+    fun extractBestHeight(manifestSample: String, declaredQuality: String): Int {
+        val fromManifest = resolutionRegex.findAll(manifestSample)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .maxOrNull() ?: 0
+        if (fromManifest > 0) return fromManifest
+
+        val lower = declaredQuality.lowercase()
+        if (lower.contains("4k") || lower.contains("uhd") || lower.contains("2160")) return 2160
+        if (lower.contains("1440") || lower.contains("2k") || lower.contains("qhd")) return 1440
+        if (lower.contains("1080") || lower.contains("fhd") || lower.contains("full")) return 1080
+        if (lower.contains("720") || lower.contains("hd")) return 720
+        val regexHeight = heightLabelRegex.find(declaredQuality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        if (regexHeight > 0) return regexHeight
+
+        val maxBw = bandwidthRegex.findAll(manifestSample)
+            .mapNotNull { it.groupValues[1].toLongOrNull() }
+            .maxOrNull() ?: 0L
+        return when {
+            maxBw >= 8_000_000L -> 1080
+            maxBw >= 2_500_000L -> 720
+            maxBw >= 1_000_000L -> 480
+            else -> 0
+        }
+    }
+
+    fun formatQualityLabel(height: Int, fallback: String = ""): String = when {
+        height >= 2160 -> "4K"
+        height >= 1440 -> "1440p"
+        height >= 1080 -> "1080p"
+        height >= 720 -> "720p"
+        height >= 480 -> "480p"
+        height >= 360 -> "360p"
+        fallback.isNotBlank() -> fallback.trim().take(16)
+        else -> "AUTO"
+    }
+
+    fun matchesFilter(item: ScannedStreamItem, filter: CaptureQualityFilter): Boolean {
+        if (filter == CaptureQualityFilter.ALL_ONLINE) return true
+        val height = extractBestHeight("", item.quality)
+        return height >= filter.minHeight
+    }
+
+    fun matchesQualityHeight(height: Int, declaredQuality: String, filter: CaptureQualityFilter): Boolean {
+        if (filter == CaptureQualityFilter.ALL_ONLINE) return true
+        val effective = maxOf(height, extractBestHeight("", declaredQuality))
+        return effective >= filter.minHeight
+    }
+}
+
 private data class RawStreamInfo(
     val url: String,
     val quality: String,
@@ -842,6 +902,11 @@ class InternetScannerService {
         return if (onlyOnline) list.filter { it.isOnline == true } else list
     }
 
+    private val probeClient = client.newBuilder()
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .build()
+
     suspend fun probeStream(item: ScannedStreamItem): ScannedStreamItem = withContext(Dispatchers.IO) {
         if (!item.hasPublicStream || item.url.isEmpty()) return@withContext item
         val startNs = System.nanoTime()
@@ -849,20 +914,40 @@ class InternetScannerService {
             val request = Request.Builder()
                 .url(item.url)
                 .header("User-Agent", userAgent)
-                .header("Range", "bytes=0-2048")
+                .header("Range", "bytes=0-8192")
                 .get()
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            probeClient.newCall(request).execute().use { response ->
                 val latency = (System.nanoTime() - startNs) / 1_000_000L
-                val sample = response.body?.string().orEmpty().take(2048)
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                val rawBytes = response.body?.byteStream()?.use { stream ->
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (total < buffer.size) {
+                        val read = stream.read(buffer, total, buffer.size - total)
+                        if (read <= 0) break
+                        total += read
+                    }
+                    buffer.copyOf(total)
+                } ?: ByteArray(0)
+                val sample = rawBytes.toString(Charsets.UTF_8)
+                val looksLikeHls = sample.contains("#EXTM3U", true)
+                val looksLikeVideo = contentType.contains("mpegurl") ||
+                    contentType.contains("video/") ||
+                    contentType.contains("dash+xml") ||
+                    contentType.contains("octet-stream")
+                val validStream = response.isSuccessful && (looksLikeHls || looksLikeVideo || !sample.contains("<html", true))
                 val encrypted = sample.contains("#EXT-X-KEY", true) &&
                     !sample.contains("METHOD=NONE", true)
+                val detectedHeight = StreamQualityUtils.extractBestHeight(sample, item.quality)
+                val detectedQuality = StreamQualityUtils.formatQualityLabel(detectedHeight, item.quality)
                 item.copy(
                     httpCode = response.code,
                     latencyMs = latency,
-                    isOnline = response.isSuccessful,
+                    isOnline = validStream,
                     isEncrypted = encrypted,
+                    quality = if (detectedQuality != "AUTO" || item.quality.isBlank()) detectedQuality else item.quality,
                 )
             }
         }.getOrElse {

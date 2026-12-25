@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -73,11 +74,13 @@ import com.example.data.CloudChannelStatus
 import com.example.data.CloudSource
 import com.example.data.CloudSourceChannel
 import com.example.data.CloudSourceUtils
+import com.example.ui.components.AutoCaptureControlCard
 import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
 import com.example.ui.components.FormatTag
 import com.example.ui.components.HudCard
 import com.example.ui.components.LiveBeaconDot
+import com.example.ui.components.M3u8ExternalPlayerCard
 import com.example.ui.components.RestreamCodeBadge
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.shareText
@@ -111,6 +114,7 @@ fun CloudSourceDetailView(
     var collapsedCategories by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showImportM3uDialog by remember { mutableStateOf(false) }
     var exportPreviewTitle by remember { mutableStateOf<String?>(null) }
     var exportPreviewBody by remember { mutableStateOf("") }
 
@@ -297,8 +301,43 @@ fun CloudSourceDetailView(
                                 Text("JSON")
                             }
                         }
+
+                        Button(
+                            onClick = { showImportM3uDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("source_import_m3u_ip_button"),
+                        ) {
+                            Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = "Colar Lista M3U8 (Extrair IP + Testar)",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
+            }
+
+            item {
+                AutoCaptureControlCard(
+                    source = source,
+                    onShowMessage = onShowMessage,
+                )
+            }
+
+            item {
+                M3u8ExternalPlayerCard(
+                    source = source,
+                    channels = channels,
+                    onShowMessage = onShowMessage,
+                )
             }
 
             item {
@@ -611,6 +650,20 @@ fun CloudSourceDetailView(
             confirmButton = {
                 TextButton(onClick = { exportPreviewTitle = null }) { Text("Fechar") }
             },
+        )
+    }
+
+    if (showImportM3uDialog) {
+        ImportM3uToSourceDialog(
+            source = source,
+            onDismiss = { showImportM3uDialog = false },
+            onImported = { added ->
+                onShowMessage(
+                    if (added > 0) "$added canal(is) testado(s) e enviado(s) para ${source.code}!"
+                    else "Todos os canais selecionados já estavam na fonte ${source.code}."
+                )
+            },
+            onShowMessage = onShowMessage,
         )
     }
 }

@@ -73,6 +73,10 @@ import com.example.data.CloudSourceRepository
 import com.example.data.InternetScannerService
 import com.example.data.RestreamChannel
 import com.example.data.StreamRepository
+import com.example.service.AutoCaptureController
+import com.example.service.AutoCaptureService
+import com.example.service.M3u8HttpLinkServer
+import com.example.service.M3u8LinkService
 import com.example.ui.MainViewModel
 import com.example.ui.components.AuthScreen
 import com.example.ui.components.CyberHudBackdrop
@@ -101,6 +105,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AutoCaptureController.loadSavedConfig(applicationContext)
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
@@ -244,6 +249,9 @@ class MainActivity : ComponentActivity() {
                                     userEmail = user.email.orEmpty(),
                                     onSignOut = {
                                         scope.launch {
+                                            AutoCaptureService.stop(appContext)
+                                            M3u8LinkService.stop(appContext)
+                                            M3u8HttpLinkServer.stopServer(clearPlaylists = true)
                                             signOutAccount()
                                             currentUser = null
                                         }
