@@ -74,6 +74,7 @@ import com.example.data.CloudChannelStatus
 import com.example.data.CloudSource
 import com.example.data.CloudSourceChannel
 import com.example.data.CloudSourceUtils
+import com.example.data.M3uImportTester
 import com.example.ui.components.AutoCaptureControlCard
 import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
@@ -317,7 +318,7 @@ fun CloudSourceDetailView(
                             Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(8.dp))
                             Text(
-                                text = "Colar Lista M3U8 (Extrair IP + Testar)",
+                                text = "Importar Link / Lista M3U8 (IP + Teste)",
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -755,8 +756,23 @@ private fun CloudChannelRowCard(
                 }
             }
 
+            if (channel.network.startsWith("IP ")) {
+                Text(
+                    text = channel.network,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             Text(
-                text = if (channel.hasStream) channel.streamUrl else channel.website.ifEmpty { "Rede: ${channel.network.ifEmpty { "Metadados oficiais" }}" },
+                text = if (channel.hasStream) {
+                    M3uImportTester.maskCredentials(channel.streamUrl)
+                } else {
+                    channel.website.ifEmpty { "Rede: ${channel.network.ifEmpty { "Metadados oficiais" }}" }
+                },
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = JetBrainsMonoFontFamily,
                 color = if (channel.hasStream) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,

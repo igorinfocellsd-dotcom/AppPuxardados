@@ -1,17 +1,21 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -19,7 +23,10 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +51,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -52,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.CloudSource
 import com.example.data.CloudSourceRepository
 import com.example.data.M3uImportTester
@@ -71,16 +80,23 @@ fun ImportM3uToSourceDialog(
     onShowMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val clipboardManager: ClipboardManager = LocalClipboardManager.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val cloudRepo = remember(context.applicationContext) { CloudSourceRepository(context.applicationContext) }
 
+    var inputMode by remember { mutableIntStateOf(0) } // 0 = URL (M3U_Plus), 1 = Paste Text
+    var playlistUrl by remember { mutableStateOf("") }
     var rawText by remember { mutableStateOf("") }
+    var onlyLiveChannels by remember { mutableStateOf(true) }
     var onlyOnline by remember { mutableStateOf(true) }
     var skipEncrypted by remember { mutableStateOf(true) }
+    var maxToTest by remember { mutableIntStateOf(100) }
+    var resultsFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Online
 
+    var isDownloading by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
     var isUploading by remember { mutableStateOf(false) }
+    var totalFoundInList by remember { mutableIntStateOf(0) }
     var testedDone by remember { mutableIntStateOf(0) }
     var testedTotal by remember { mutableIntStateOf(0) }
     var onlineFound by remember { mutableIntStateOf(0) }
@@ -90,12 +106,21 @@ fun ImportM3uToSourceDialog(
     var results by remember { mutableStateOf<List<TestedM3uChannel>>(emptyList()) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val parsedPreviewCount = remember(rawText) {
-        if (rawText.isBlank()) 0 else M3uImportTester.parsePastedList(rawText).size
+    val parsedTextCount = remember(rawText, onlyLiveChannels) {
+        if (rawText.isBlank()) 0 else M3uImportTester.countChannelsInList(rawText, onlyLiveChannels)
     }
 
+    val visibleResults = remember(results, resultsFilter, skipEncrypted) {
+        when (resultsFilter) {
+            1 -> results.filter { it.isOnline && (!skipEncrypted || !it.isEncrypted) }
+            else -> results
+        }
+    }
+
+    val busy = isDownloading || isTesting || isUploading
+
     AlertDialog(
-        onDismissRequest = { if (!isTesting && !isUploading) onDismiss() },
+        onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
             .fillMaxWidth(0.95f)
@@ -112,7 +137,7 @@ fun ImportM3uToSourceDialog(
                 )
                 Column {
                     Text(
-                        text = "Importar M3U8 (IP + Teste)",
+                        text = "Importar Lista (URL ou M3U8)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -127,22 +152,55 @@ fun ImportM3uToSourceDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (results.isEmpty() && !isTesting) {
-                    OutlinedTextField(
-                        value = rawText,
-                        onValueChange = {
-                            rawText = it
-                            errorMsg = null
-                        },
-                        label = { Text("Cole sua lista #EXTM3U ou links .m3u8") },
-                        placeholder = { Text("#EXTM3U\n#EXTINF:-1 group-title=\"Notícias\",Canal Exemplo\nhttps://servidor.com/live.m3u8") },
-                        minLines = 5,
-                        maxLines = 8,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("import_m3u_ip_input"),
-                    )
+                if (results.isEmpty() && !isTesting && !isDownloading) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = inputMode == 0,
+                            onClick = { inputMode = 0; errorMsg = null },
+                            leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Por Link (URL)") },
+                            modifier = Modifier.weight(1f).testTag("import_mode_url_chip"),
+                        )
+                        FilterChip(
+                            selected = inputMode == 1,
+                            onClick = { inputMode = 1; errorMsg = null },
+                            leadingIcon = { Icon(Icons.Filled.TextSnippet, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Colar Texto") },
+                            modifier = Modifier.weight(1f).testTag("import_mode_text_chip"),
+                        )
+                    }
+
+                    if (inputMode == 0) {
+                        OutlinedTextField(
+                            value = playlistUrl,
+                            onValueChange = { playlistUrl = it; errorMsg = null },
+                            label = { Text("Link M3U / M3U_Plus / Xtream") },
+                            placeholder = { Text("https://servidor.com/get.php?username=...&type=m3u_plus&output=mpegts") },
+                            singleLine = false,
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_m3u_url_input"),
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = rawText,
+                            onValueChange = { rawText = it; errorMsg = null },
+                            label = { Text("Cole sua lista #EXTM3U ou links .m3u8/.ts") },
+                            placeholder = { Text("#EXTM3U\n#EXTINF:-1 tvg-logo=\"...\" group-title=\"Notícias\",Canal\nhttps://servidor.com/live.m3u8") },
+                            minLines = 4,
+                            maxLines = 7,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_m3u_ip_input"),
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -151,12 +209,15 @@ fun ImportM3uToSourceDialog(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val clip = clipboardManager.getText()?.text.orEmpty()
-                                if (clip.isNotBlank()) {
-                                    rawText = clip
+                                val clip = clipboardManager.getText()?.text.orEmpty().trim()
+                                if (clip.isBlank()) {
+                                    onShowMessage("Área de transferência vazia.")
+                                } else if (inputMode == 0) {
+                                    playlistUrl = clip
                                     errorMsg = null
                                 } else {
-                                    onShowMessage("Área de transferência vazia.")
+                                    rawText = clip
+                                    errorMsg = null
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -166,18 +227,26 @@ fun ImportM3uToSourceDialog(
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("Colar")
                         }
-                        if (parsedPreviewCount > 0) {
+                        if (inputMode == 1 && parsedTextCount > 0) {
                             CyberChipBadge(
-                                text = "$parsedPreviewCount CANAIS DETECTADOS",
+                                text = "$parsedTextCount CANAIS",
                                 accent = MaterialTheme.colorScheme.secondary,
                             )
                         }
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        FilterChip(
+                            selected = onlyLiveChannels,
+                            onClick = { onlyLiveChannels = !onlyLiveChannels },
+                            label = { Text("Só ao vivo") },
+                            modifier = Modifier.testTag("import_m3u_only_live_chip"),
+                        )
                         FilterChip(
                             selected = onlyOnline,
                             onClick = { onlyOnline = !onlyOnline },
@@ -192,11 +261,62 @@ fun ImportM3uToSourceDialog(
                         )
                     }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Limite:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        listOf(50, 100, 200, 400).forEach { limit ->
+                            FilterChip(
+                                selected = maxToTest == limit,
+                                onClick = { maxToTest = limit },
+                                label = { Text("$limit") },
+                                modifier = Modifier.testTag("import_m3u_limit_$limit"),
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "O sistema resolve o IP real de cada servidor (DNS + redirecionamentos), testa o sinal HLS e mantém a URL original funcional para evitar bloqueios de CDN/SSL.",
+                        text = "Baixa a lista, filtra canais ao vivo, puxa nome, categoria e logo, resolve o IP real de cada servidor (inclusive após redirecionamento) e testa antes de enviar para a nuvem.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+
+                if (isDownloading) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Baixando lista M3U / M3U_Plus...",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = M3uImportTester.maskCredentials(playlistUrl),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
 
                 if (isTesting) {
@@ -215,7 +335,7 @@ fun ImportM3uToSourceDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "Resolvendo IPs e testando ($testedDone/$testedTotal)",
+                                    text = "Testando IPs ($testedDone/$testedTotal)",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -225,6 +345,13 @@ fun ImportM3uToSourceDialog(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            if (totalFoundInList > testedTotal) {
+                                Text(
+                                    text = "Mostrando lote de $testedTotal de $totalFoundInList canais encontrados.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             LinearProgressIndicator(
@@ -242,7 +369,7 @@ fun ImportM3uToSourceDialog(
                     }
                 }
 
-                if (results.isNotEmpty() && !isTesting) {
+                if (results.isNotEmpty() && !isTesting && !isDownloading) {
                     val onlineTotal = results.count { it.isOnline && (!skipEncrypted || !it.isEncrypted) }
                     val offlineTotal = results.size - onlineTotal
                     Row(
@@ -251,8 +378,16 @@ fun ImportM3uToSourceDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CyberChipBadge(text = "$onlineTotal OK", accent = MaterialTheme.colorScheme.secondary)
-                            CyberChipBadge(text = "$offlineTotal OFF", accent = MaterialTheme.colorScheme.error)
+                            FilterChip(
+                                selected = resultsFilter == 0,
+                                onClick = { resultsFilter = 0 },
+                                label = { Text("Todos (${results.size})") },
+                            )
+                            FilterChip(
+                                selected = resultsFilter == 1,
+                                onClick = { resultsFilter = 1 },
+                                label = { Text("OK ($onlineTotal)") },
+                            )
                         }
                         TextButton(
                             onClick = {
@@ -268,14 +403,21 @@ fun ImportM3uToSourceDialog(
                             Text(if (selectedIds.isNotEmpty()) "Limpar" else "Marcar OK")
                         }
                     }
+                    if (totalFoundInList > results.size) {
+                        Text(
+                            text = "Lista total: $totalFoundInList canais • Testados: ${results.size} ($onlineTotal OK, $offlineTotal OFF)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp),
+                            .heightIn(max = 330.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(results, key = { it.entry.id }) { item ->
+                        items(visibleResults, key = { it.entry.id }) { item ->
                             val accent = when {
                                 item.isOnline && item.isEncrypted -> MaterialTheme.colorScheme.tertiary
                                 item.isOnline -> MaterialTheme.colorScheme.secondary
@@ -304,6 +446,30 @@ fun ImportM3uToSourceDialog(
                                             }
                                         },
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (item.entry.logoUrl.isNotBlank() && !item.entry.logoUrl.endsWith(".svg", true)) {
+                                            AsyncImage(
+                                                model = item.entry.logoUrl,
+                                                contentDescription = item.entry.name,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize().padding(3.dp),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.LiveTv,
+                                                contentDescription = null,
+                                                tint = accent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.size(8.dp))
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -315,7 +481,10 @@ fun ImportM3uToSourceDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
                                             FormatTag(
                                                 text = when {
                                                     item.isOnline && item.isEncrypted -> "DRM"
@@ -326,21 +495,16 @@ fun ImportM3uToSourceDialog(
                                                 contentColor = accent,
                                             )
                                             FormatTag(text = item.entry.category)
-                                            if (item.quality.isNotBlank() && item.quality != "AUTO") {
-                                                FormatTag(text = item.quality)
-                                            }
-                                            if (item.httpCode > 0) {
-                                                FormatTag(text = "HTTP ${item.httpCode}")
-                                            }
-                                            if (item.latencyMs > 0) {
-                                                FormatTag(text = "${item.latencyMs}ms")
-                                            }
+                                            val q = item.quality.ifBlank { item.entry.qualityHint }
+                                            if (q.isNotBlank() && q != "AUTO") FormatTag(text = q)
+                                            if (item.httpCode > 0) FormatTag(text = "HTTP ${item.httpCode}")
+                                            if (item.latencyMs > 0) FormatTag(text = "${item.latencyMs}ms")
                                         }
                                         Text(
                                             text = buildString {
                                                 append("IP: ")
                                                 append(item.resolvedIp.ifBlank { "não resolvido" })
-                                                if (item.host.isNotBlank()) append(" (${item.host})")
+                                                if (item.host.isNotBlank()) append(" • ${item.host}")
                                                 if (item.wasRedirected) append(" [redir]")
                                             },
                                             style = MaterialTheme.typography.labelSmall,
@@ -393,17 +557,41 @@ fun ImportM3uToSourceDialog(
             if (results.isEmpty()) {
                 Button(
                     onClick = {
-                        val parsed = M3uImportTester.parsePastedList(rawText)
-                        if (parsed.isEmpty()) {
-                            errorMsg = "Nenhum link http:// ou https:// encontrado no texto colado."
-                            return@Button
-                        }
-                        isTesting = true
-                        testedDone = 0
-                        testedTotal = parsed.size
-                        onlineFound = 0
                         errorMsg = null
                         scope.launch {
+                            val listText = if (inputMode == 0) {
+                                val targetUrl = playlistUrl.trim()
+                                if (!targetUrl.startsWith("http://", true) && !targetUrl.startsWith("https://", true)) {
+                                    errorMsg = "Cole um link HTTP ou HTTPS válido."
+                                    return@launch
+                                }
+                                isDownloading = true
+                                val dl = M3uImportTester.fetchPlaylistFromUrl(targetUrl)
+                                isDownloading = false
+                                val downloaded = dl.getOrElse { err ->
+                                    errorMsg = err.localizedMessage ?: "Falha ao baixar a lista."
+                                    return@launch
+                                }
+                                downloaded
+                            } else {
+                                rawText
+                            }
+
+                            totalFoundInList = M3uImportTester.countChannelsInList(listText, onlyLiveChannels)
+                            val parsed = M3uImportTester.parsePastedList(
+                                rawText = listText,
+                                onlyLiveChannels = onlyLiveChannels,
+                                maxEntries = maxToTest,
+                            )
+                            if (parsed.isEmpty()) {
+                                errorMsg = "Nenhum canal ao vivo encontrado nessa lista."
+                                return@launch
+                            }
+
+                            isTesting = true
+                            testedDone = 0
+                            testedTotal = parsed.size
+                            onlineFound = 0
                             val tested = M3uImportTester.resolveAndTestAll(parsed) { done, total, name, online ->
                                 testedDone = done
                                 testedTotal = total
@@ -417,13 +605,13 @@ fun ImportM3uToSourceDialog(
                             isTesting = false
                         }
                     },
-                    enabled = !isTesting && parsedPreviewCount > 0,
+                    enabled = !busy && ((inputMode == 0 && playlistUrl.isNotBlank()) || (inputMode == 1 && parsedTextCount > 0)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("import_m3u_start_test_button"),
                 ) {
                     Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
-                    Text("Extrair IP e Testar")
+                    Text(if (inputMode == 0) "Baixar e Testar" else "Extrair IP e Testar")
                 }
             } else {
                 Button(
@@ -450,7 +638,7 @@ fun ImportM3uToSourceDialog(
                             }
                         }
                     },
-                    enabled = !isUploading && selectedIds.isNotEmpty(),
+                    enabled = !busy && selectedIds.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
                         contentColor = MaterialTheme.colorScheme.onSecondary,
@@ -479,17 +667,14 @@ fun ImportM3uToSourceDialog(
             }
         },
         dismissButton = {
-            if (results.isNotEmpty() && !isTesting && !isUploading) {
+            if (results.isNotEmpty() && !busy) {
                 TextButton(onClick = {
                     results = emptyList()
                     selectedIds = emptySet()
                     errorMsg = null
                 }) { Text("Nova Lista") }
             }
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isTesting && !isUploading,
-            ) { Text("Fechar") }
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Fechar") }
         },
     )
 }
