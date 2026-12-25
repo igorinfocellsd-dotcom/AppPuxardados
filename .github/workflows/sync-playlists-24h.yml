@@ -1,0 +1,53 @@
+name: StreamPulse 24h Online Sync
+
+on:
+  schedule:
+    # Roda automaticamente a cada 30 minutos (24h/dia, mesmo com celular desligado)
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      live_only:
+        description: "Incluir apenas canais ao vivo (true/false)"
+        required: false
+        default: "true"
+      max_probe:
+        description: "Máximo de canais testados por ciclo"
+        required: false
+        default: "800"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: streampulse-24h-sync
+  cancel-in-progress: true
+
+jobs:
+  sync-online-channels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify online channels and update permanent Gist URL
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          GIST_ID: ${{ secrets.GIST_ID }}
+          GIST_FILENAME: ${{ secrets.GIST_FILENAME || 'SRC-LFDM.m3u8' }}
+          PLAYLIST_URLS: ${{ secrets.PLAYLIST_URLS }}
+          PUBLIC_M3U_URLS: ${{ secrets.PUBLIC_M3U_URLS }}
+          SOURCE_TITLE: "StreamPulse 24h Online"
+          LIVE_ONLY: ${{ github.event.inputs.live_only || 'true' }}
+          SKIP_ENCRYPTED: "true"
+          MAX_PROBE: ${{ github.event.inputs.max_probe || '800' }}
+          MAX_CHANNELS: "1500"
+          MAX_WORKERS: "16"
+          PROBE_TIMEOUT_SEC: "8"
+        run: python3 scripts/sync_m3u_to_gist.py
