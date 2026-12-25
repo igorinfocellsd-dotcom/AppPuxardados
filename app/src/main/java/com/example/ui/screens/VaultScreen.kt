@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.CaptureQualityFilter
 import com.example.data.CloudSource
 import com.example.data.CloudSourceRepository
 import com.example.data.ExtractedVaultItem
@@ -77,12 +80,14 @@ import com.example.data.M3uPlusSummary
 import com.example.data.SavedVaultPlaylist
 import com.example.data.VaultContentType
 import com.example.data.VaultManager
+import com.example.service.AutoCaptureService
 import com.example.service.M3u8HttpLinkServer
 import com.example.ui.components.CyberChipBadge
 import com.example.ui.components.EmptyRadarState
 import com.example.ui.components.FormatTag
 import com.example.ui.components.HudCard
 import com.example.ui.components.LiveBeaconDot
+import com.example.ui.components.VaultExternalUrlCard
 import com.example.ui.components.VaultLockGate
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -133,6 +138,8 @@ fun VaultScreen(
     var extractedItems by remember { mutableStateOf<List<ExtractedVaultItem>>(emptyList()) }
     var summary by remember { mutableStateOf<M3uPlusSummary?>(null) }
     var showSourcePicker by remember { mutableStateOf(false) }
+    var showSync24hPicker by remember { mutableStateOf(false) }
+    var showExternalUrlCard by remember { mutableStateOf(true) }
     var isUploading by remember { mutableStateOf(false) }
 
     val filteredItems = remember(extractedItems, search, typeFilter, selectedCategory) {
@@ -459,6 +466,26 @@ fun VaultScreen(
                                     Text(".M3U8")
                                 }
                                 OutlinedButton(
+                                    onClick = { showExternalUrlCard = !showExternalUrlCard },
+                                    enabled = filteredItems.isNotEmpty(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.height(48.dp).testTag("vault_generate_external_url_button"),
+                                ) {
+                                    Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("URL Externa")
+                                }
+                                OutlinedButton(
+                                    onClick = { showSync24hPicker = true },
+                                    enabled = cloudSources.isNotEmpty(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.height(48.dp).testTag("vault_start_24h_sync_button"),
+                                ) {
+                                    Icon(Icons.Filled.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("24h Online")
+                                }
+                                OutlinedButton(
                                     onClick = { showSourcePicker = true },
                                     enabled = filteredItems.isNotEmpty() && cloudSources.isNotEmpty(),
                                     shape = RoundedCornerShape(10.dp),
@@ -482,6 +509,16 @@ fun VaultScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                if (showExternalUrlCard && filteredItems.isNotEmpty()) {
+                    item {
+                        VaultExternalUrlCard(
+                            items = filteredItems,
+                            playlistTitle = labelInput.ifBlank { "Cofre M3U+" },
+                            onShowMessage = onShowMessage,
+                        )
                     }
                 }
 
@@ -626,6 +663,62 @@ fun VaultScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showSourcePicker = false }, enabled = !isUploading) { Text("Fechar") }
+            },
+        )
+    }
+
+    if (showSync24hPicker) {
+        AlertDialog(
+            onDismissRequest = { showSync24hPicker = false },
+            title = { Text("Ativar Sincronização 24h") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Escolha a fonte que receberá automaticamente apenas os canais online das suas listas Plus salvas (e removerá links offline):",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    cloudSources.forEach { src ->
+                        Surface(
+                            onClick = {
+                                AutoCaptureService.start(
+                                    context = context,
+                                    sourceId = src.id,
+                                    sourceName = src.name,
+                                    sourceCode = src.code,
+                                    country = src.country.ifBlank { "BR" },
+                                    category = src.category.ifBlank { "all" },
+                                    qualityFilter = CaptureQualityFilter.ALL_ONLINE,
+                                    intervalMinutes = 15,
+                                    syncPlusLists = true,
+                                    includePublicCatalog = true,
+                                    autoPruneOffline = true,
+                                )
+                                onShowMessage("Sincronização 24h ativada em ${src.code}!")
+                                showSync24hPicker = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(src.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("${src.code} • ${src.channelCount} canais", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily)
+                                }
+                                Icon(Icons.Filled.Autorenew, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSync24hPicker = false }) { Text("Fechar") }
             },
         )
     }

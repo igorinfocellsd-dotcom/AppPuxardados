@@ -281,6 +281,47 @@ class CloudSourceRepository(context: Context) {
         Result.success(addedCount to updatedChannels)
     }
 
+    suspend fun removeOfflineChannelsById(
+        sourceId: String,
+        channelIds: Set<String>,
+    ): Result<Pair<Int, List<CloudSourceChannel>>> = withContext(Dispatchers.IO) {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+        if (channelIds.isEmpty()) {
+            return@withContext Result.success(0 to getSourceChannelsSnapshot(sourceId))
+        }
+        val path = "users/$uid/cloud_sources/$sourceId"
+        try {
+            channelIds.toList().chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { chId ->
+                    batch.delete(channelsCollection(uid, sourceId).document(chId))
+                }
+                batch.commit().await()
+            }
+            val remaining = getSourceChannelsSnapshot(sourceId)
+            val openCount = remaining.count { it.hasStream && it.streamUrl.isNotBlank() }
+            val metaCount = remaining.size - openCount
+            sourcesCollection(uid).document(sourceId).update(
+                mapOf(
+                    "channelCount" to remaining.size,
+                    "openStreamCount" to openCount,
+                    "catalogMetaCount" to metaCount,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(channelIds.size to remaining)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleSourceStatus(source: CloudSource): Result<CloudSourceStatus> = withContext(Dispatchers.IO) {
         val uid = try {
             requireUserId()

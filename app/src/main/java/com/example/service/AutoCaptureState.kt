@@ -16,9 +16,15 @@ data class AutoCaptureState(
     val category: String = "all",
     val qualityFilter: CaptureQualityFilter = CaptureQualityFilter.HD_720,
     val intervalMinutes: Int = 15,
+    val syncPlusLists: Boolean = true,
+    val includePublicCatalog: Boolean = true,
+    val autoPruneOffline: Boolean = true,
     val cyclesCompleted: Int = 0,
     val lastCheckedCount: Int = 0,
     val totalAdded: Int = 0,
+    val totalPlusAdded: Int = 0,
+    val totalPrunedOffline: Int = 0,
+    val plusListCount: Int = 0,
     val lastCycleAt: Long = 0L,
     val statusText: String = "Parado",
     val lastError: String? = null,
@@ -34,7 +40,12 @@ object AutoCaptureController {
     private const val KEY_CATEGORY = "category"
     private const val KEY_QUALITY = "quality"
     private const val KEY_INTERVAL = "interval_min"
+    private const val KEY_SYNC_PLUS = "sync_plus_lists"
+    private const val KEY_INCLUDE_PUBLIC = "include_public_catalog"
+    private const val KEY_PRUNE_OFFLINE = "auto_prune_offline"
     private const val KEY_OFFSET = "scan_offset"
+    private const val KEY_PLUS_OFFSET = "plus_scan_offset"
+    private const val KEY_AUDIT_OFFSET = "audit_scan_offset"
 
     private val _state = MutableStateFlow(AutoCaptureState())
     val state: StateFlow<AutoCaptureState> = _state.asStateFlow()
@@ -52,6 +63,9 @@ object AutoCaptureController {
             category = prefs.getString(KEY_CATEGORY, "all").orEmpty(),
             qualityFilter = quality,
             intervalMinutes = prefs.getInt(KEY_INTERVAL, 15).coerceIn(5, 120),
+            syncPlusLists = prefs.getBoolean(KEY_SYNC_PLUS, true),
+            includePublicCatalog = prefs.getBoolean(KEY_INCLUDE_PUBLIC, true),
+            autoPruneOffline = prefs.getBoolean(KEY_PRUNE_OFFLINE, true),
         )
         _state.value = restored
         return restored
@@ -66,6 +80,9 @@ object AutoCaptureController {
         category: String,
         qualityFilter: CaptureQualityFilter,
         intervalMinutes: Int,
+        syncPlusLists: Boolean = _state.value.syncPlusLists,
+        includePublicCatalog: Boolean = _state.value.includePublicCatalog,
+        autoPruneOffline: Boolean = _state.value.autoPruneOffline,
     ) {
         val cleanInterval = intervalMinutes.coerceIn(5, 120)
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -77,6 +94,9 @@ object AutoCaptureController {
             .putString(KEY_CATEGORY, category)
             .putString(KEY_QUALITY, qualityFilter.name)
             .putInt(KEY_INTERVAL, cleanInterval)
+            .putBoolean(KEY_SYNC_PLUS, syncPlusLists)
+            .putBoolean(KEY_INCLUDE_PUBLIC, includePublicCatalog)
+            .putBoolean(KEY_PRUNE_OFFLINE, autoPruneOffline)
             .apply()
 
         _state.update {
@@ -88,16 +108,28 @@ object AutoCaptureController {
                 category = category,
                 qualityFilter = qualityFilter,
                 intervalMinutes = cleanInterval,
+                syncPlusLists = syncPlusLists,
+                includePublicCatalog = includePublicCatalog,
+                autoPruneOffline = autoPruneOffline,
             )
         }
     }
 
-    fun getAndAdvanceOffset(context: Context, step: Int, totalSize: Int): Int {
+    fun getAndAdvanceOffset(context: Context, step: Int, totalSize: Int): Int =
+        advancePrefOffset(context, KEY_OFFSET, step, totalSize)
+
+    fun getAndAdvancePlusOffset(context: Context, step: Int, totalSize: Int): Int =
+        advancePrefOffset(context, KEY_PLUS_OFFSET, step, totalSize)
+
+    fun getAndAdvanceAuditOffset(context: Context, step: Int, totalSize: Int): Int =
+        advancePrefOffset(context, KEY_AUDIT_OFFSET, step, totalSize)
+
+    private fun advancePrefOffset(context: Context, key: String, step: Int, totalSize: Int): Int {
         if (totalSize <= 0) return 0
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val current = prefs.getInt(KEY_OFFSET, 0).coerceIn(0, (totalSize - 1).coerceAtLeast(0))
+        val current = prefs.getInt(key, 0).coerceIn(0, (totalSize - 1).coerceAtLeast(0))
         val next = (current + step) % totalSize
-        prefs.edit().putInt(KEY_OFFSET, next).apply()
+        prefs.edit().putInt(key, next).apply()
         return current
     }
 

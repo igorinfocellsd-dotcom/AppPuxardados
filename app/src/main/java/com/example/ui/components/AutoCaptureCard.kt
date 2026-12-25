@@ -42,6 +42,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CaptureQualityFilter
 import com.example.data.CloudSource
+import com.example.data.VaultManager
 import com.example.service.AutoCaptureController
 import com.example.service.AutoCaptureService
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -54,6 +55,9 @@ fun AutoCaptureControlCard(
 ) {
     val context = LocalContext.current
     val autoState by AutoCaptureController.state.collectAsStateWithLifecycle()
+    val savedPlusCount = remember(autoState.cyclesCompleted, autoState.isRunning) {
+        VaultManager.loadSavedPlaylists(context).size
+    }
 
     LaunchedEffect(Unit) {
         AutoCaptureController.loadSavedConfig(context)
@@ -68,6 +72,15 @@ fun AutoCaptureControlCard(
     var selectedInterval by remember(autoState.intervalMinutes) {
         mutableIntStateOf(autoState.intervalMinutes)
     }
+    var syncPlusLists by remember(autoState.syncPlusLists) {
+        mutableStateOf(autoState.syncPlusLists)
+    }
+    var includePublicCatalog by remember(autoState.includePublicCatalog) {
+        mutableStateOf(autoState.includePublicCatalog)
+    }
+    var autoPruneOffline by remember(autoState.autoPruneOffline) {
+        mutableStateOf(autoState.autoPruneOffline)
+    }
 
     val startServiceNow: () -> Unit = {
         AutoCaptureService.start(
@@ -79,8 +92,11 @@ fun AutoCaptureControlCard(
             category = source.category.ifBlank { "all" },
             qualityFilter = selectedQuality,
             intervalMinutes = selectedInterval,
+            syncPlusLists = syncPlusLists,
+            includePublicCatalog = includePublicCatalog,
+            autoPruneOffline = autoPruneOffline,
         )
-        onShowMessage("Captura 24h iniciada para ${source.code} (${selectedQuality.label})")
+        onShowMessage("Sincronização 24h iniciada para ${source.code} (somente online)")
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -115,13 +131,13 @@ fun AutoCaptureControlCard(
                     LiveBeaconDot(color = accent, size = 8.dp, active = isRunningForThisSource)
                     Column {
                         Text(
-                            text = "Captura Automática 24h",
+                            text = "Sincronização Online 24h",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Apenas streams abertos online • atualiza .m3u8",
+                            text = "Listas Plus + Aberto • só online • atualiza link externo",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -156,7 +172,9 @@ fun AutoCaptureControlCard(
 
             if (isRunningForThisSource || autoState.targetSourceId == source.id) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
@@ -166,13 +184,19 @@ fun AutoCaptureControlCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Testados: ${autoState.lastCheckedCount}",
+                        text = "Plus: +${autoState.totalPlusAdded}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Novos: +${autoState.totalAdded}",
+                        text = "Offline: -${autoState.totalPrunedOffline}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = "Total: +${autoState.totalAdded}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
                         color = MaterialTheme.colorScheme.secondary,
@@ -182,7 +206,50 @@ fun AutoCaptureControlCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Filtro de qualidade",
+                    text = "Fontes e regras de sincronização",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = syncPlusLists,
+                        onClick = { syncPlusLists = !syncPlusLists },
+                        enabled = !isRunningForThisSource,
+                        label = { Text("Listas Plus ($savedPlusCount)") },
+                        modifier = Modifier.testTag("autocapture_toggle_plus"),
+                    )
+                    FilterChip(
+                        selected = includePublicCatalog,
+                        onClick = { includePublicCatalog = !includePublicCatalog },
+                        enabled = !isRunningForThisSource,
+                        label = { Text("Catálogo Aberto") },
+                        modifier = Modifier.testTag("autocapture_toggle_public"),
+                    )
+                    FilterChip(
+                        selected = autoPruneOffline,
+                        onClick = { autoPruneOffline = !autoPruneOffline },
+                        enabled = !isRunningForThisSource,
+                        label = { Text("Remover Offline") },
+                        modifier = Modifier.testTag("autocapture_toggle_prune"),
+                    )
+                }
+                if (syncPlusLists && savedPlusCount == 0) {
+                    Text(
+                        text = "Salve sua lista M3U+ no Cofre para o sistema enviar os canais online automaticamente.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Filtro de qualidade (catálogo aberto)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -228,12 +295,22 @@ fun AutoCaptureControlCard(
                 }
             }
 
+            Text(
+                text = "Dica 24h: nas configurações do Android, defina a bateria do StreamPulse como \"Sem restrições\" para evitar pausas em segundo plano.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             Button(
                 onClick = {
                     if (isRunningForThisSource) {
                         AutoCaptureService.stop(context)
-                        onShowMessage("Captura 24h pausada.")
+                        onShowMessage("Sincronização 24h pausada.")
                     } else {
+                        if (!syncPlusLists && !includePublicCatalog && !autoPruneOffline) {
+                            onShowMessage("Ative pelo menos uma regra de sincronização.")
+                            return@Button
+                        }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                         ) {
@@ -268,9 +345,9 @@ fun AutoCaptureControlCard(
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
                     text = when {
-                        isRunningForThisSource -> "Parar Captura 24h"
-                        isRunningOther -> "Mover Captura 24h para esta fonte"
-                        else -> "Ativar Captura 24h"
+                        isRunningForThisSource -> "Parar Sincronização 24h"
+                        isRunningOther -> "Mover Sincronização 24h para esta fonte"
+                        else -> "Ativar Sincronização 24h"
                     },
                     fontWeight = FontWeight.Bold,
                 )

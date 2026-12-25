@@ -75,12 +75,25 @@ object M3u8HttpLinkServer {
     }
 
     fun regenerateToken(context: Context, source: CloudSource, channels: List<CloudSourceChannel>): String {
+        val m3u = CloudSourceUtils.buildSourceM3uExport(source, channels)
+        val openCount = channels.count { it.hasStream && it.streamUrl.isNotBlank() }
+        return regenerateRawToken(context, source.id, source.code, source.name, m3u, openCount)
+    }
+
+    fun regenerateRawToken(
+        context: Context,
+        playlistId: String,
+        code: String,
+        name: String,
+        m3uContent: String,
+        openCount: Int,
+    ): String {
         val newToken = generateToken()
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString("$TOKEN_PREFIX${source.id}", newToken)
+            .putString("$TOKEN_PREFIX$playlistId", newToken)
             .apply()
-        updatePlaylist(context, source, channels, explicitToken = newToken)
+        updateRawPlaylist(context, playlistId, code, name, m3uContent, openCount, explicitToken = newToken)
         return newToken
     }
 
@@ -90,37 +103,50 @@ object M3u8HttpLinkServer {
         channels: List<CloudSourceChannel>,
         explicitToken: String? = null,
     ) {
-        val token = explicitToken ?: getOrCreateToken(context, source.id)
-        val cleanCode = sanitizeCode(source.code)
         val openCount = channels.count { it.hasStream && it.streamUrl.isNotBlank() }
         val m3u = CloudSourceUtils.buildSourceM3uExport(source, channels)
+        updateRawPlaylist(context, source.id, source.code, source.name, m3u, openCount, explicitToken)
+    }
+
+    fun updateRawPlaylist(
+        context: Context,
+        playlistId: String,
+        code: String,
+        name: String,
+        m3uContent: String,
+        openCount: Int,
+        explicitToken: String? = null,
+    ): String {
+        val token = explicitToken ?: getOrCreateToken(context, playlistId)
+        val cleanCode = sanitizeCode(code)
         val entry = M3u8PlaylistEntry(
-            sourceId = source.id,
+            sourceId = playlistId,
             code = cleanCode,
-            name = source.name,
+            name = name,
             token = token,
-            m3uContent = m3u,
+            m3uContent = m3uContent,
             openCount = openCount,
             updatedAt = System.currentTimeMillis(),
         )
 
         // Remove old token key for this source if regenerated
-        playlistsBySourceId[source.id]?.let { old ->
+        playlistsBySourceId[playlistId]?.let { old ->
             val oldKey = "${old.code}-${old.token}".lowercase()
             playlistsByKey.remove(oldKey)
         }
 
         val newKey = "$cleanCode-$token".lowercase()
-        playlistsBySourceId[source.id] = entry
+        playlistsBySourceId[playlistId] = entry
         playlistsByKey[newKey] = entry
 
         _state.update {
             it.copy(
                 lanIp = detectLanIpv4().ifBlank { it.lanIp },
                 activeSourceIds = playlistsBySourceId.keys.toSet(),
-                tokensBySourceId = it.tokensBySourceId + (source.id to token),
+                tokensBySourceId = it.tokensBySourceId + (playlistId to token),
             )
         }
+        return token
     }
 
     fun removePlaylist(sourceId: String) {

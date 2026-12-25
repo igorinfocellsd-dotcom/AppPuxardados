@@ -15,12 +15,17 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.data.CaptureQualityFilter
 import com.example.data.CatalogAccessFilter
+import com.example.data.CloudSourceChannel
 import com.example.data.CloudSourceRepository
 import com.example.data.ExternalPlaylistPublisher
+import com.example.data.ExtractedVaultItem
 import com.example.data.InternetScannerService
 import com.example.data.M3u8LinkExporter
+import com.example.data.M3uPlusExtractor
 import com.example.data.ScannedStreamItem
 import com.example.data.StreamQualityUtils
+import com.example.data.VaultContentType
+import com.example.data.VaultManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,11 +40,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.ConcurrentHashMap
 
 class AutoCaptureService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: Job? = null
+    private val offlineStrikeCounts = ConcurrentHashMap<String, Int>()
 
     private val scanner = InternetScannerService()
     private lateinit var cloudRepo: CloudSourceRepository
@@ -52,7 +59,7 @@ class AutoCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopMonitoring("Captura 24h pausada pelo usuário.")
+            stopMonitoring("Sincronização 24h pausada pelo usuário.")
             return START_NOT_STICKY
         }
 
@@ -63,12 +70,15 @@ class AutoCaptureService : Service() {
         val country = intent?.getStringExtra(EXTRA_COUNTRY) ?: config.country
         val category = intent?.getStringExtra(EXTRA_CATEGORY) ?: config.category
         val intervalMin = intent?.getIntExtra(EXTRA_INTERVAL_MIN, config.intervalMinutes) ?: config.intervalMinutes
+        val syncPlusLists = intent?.getBooleanExtra(EXTRA_SYNC_PLUS, config.syncPlusLists) ?: config.syncPlusLists
+        val includePublic = intent?.getBooleanExtra(EXTRA_INCLUDE_PUBLIC, config.includePublicCatalog) ?: config.includePublicCatalog
+        val autoPruneOffline = intent?.getBooleanExtra(EXTRA_PRUNE_OFFLINE, config.autoPruneOffline) ?: config.autoPruneOffline
         val quality = runCatching {
             CaptureQualityFilter.valueOf(intent?.getStringExtra(EXTRA_QUALITY) ?: config.qualityFilter.name)
         }.getOrDefault(config.qualityFilter)
 
         if (sourceId.isBlank()) {
-            stopMonitoring("Selecione uma fonte na nuvem antes de ativar a captura 24h.")
+            stopMonitoring("Selecione uma fonte na nuvem antes de ativar a sincronização 24h.")
             return START_NOT_STICKY
         }
 
@@ -81,19 +91,24 @@ class AutoCaptureService : Service() {
             category = category,
             qualityFilter = quality,
             intervalMinutes = intervalMin,
+            syncPlusLists = syncPlusLists,
+            includePublicCatalog = includePublic,
+            autoPruneOffline = autoPruneOffline,
         )
 
+        val savedPlusCount = VaultManager.loadSavedPlaylists(this).size
         AutoCaptureController.update {
             it.copy(
                 isRunning = true,
-                statusText = "Iniciando captura 24h em $sourceCode (${quality.label})...",
+                plusListCount = savedPlusCount,
+                statusText = "Iniciando sincronização 24h em $sourceCode...",
                 lastError = null,
             )
         }
 
         startInForeground(
             title = "StreamPulse 24h • $sourceCode",
-            text = "Monitorando canais abertos (${quality.label})...",
+            text = "Sincronizando apenas canais online (${quality.label})...",
         )
 
         startLoop(
@@ -104,6 +119,9 @@ class AutoCaptureService : Service() {
             category = category,
             qualityFilter = quality,
             intervalMinutes = intervalMin.coerceIn(5, 120),
+            syncPlusLists = syncPlusLists,
+            includePublicCatalog = includePublic,
+            autoPruneOffline = autoPruneOffline,
         )
 
         return START_STICKY
@@ -111,14 +129,14 @@ class AutoCaptureService : Service() {
 
     override fun onTimeout(startId: Int) {
         // Android 15+ dataSync FGS time limit safety shutdown
-        stopMonitoring("Ciclo pausado pelo limite de tempo do Android. Toque em Iniciar para retomar.")
+        stopMonitoring("Ciclo pausado pelo limite do Android. Toque em Iniciar para retomar.")
     }
 
     override fun onDestroy() {
         loopJob?.cancel()
         serviceScope.cancel()
         AutoCaptureController.update {
-            if (it.isRunning) it.copy(isRunning = false, statusText = "Monitoramento parado.") else it
+            if (it.isRunning) it.copy(isRunning = false, statusText = "Sincronização parada.") else it
         }
         super.onDestroy()
     }
@@ -133,6 +151,9 @@ class AutoCaptureService : Service() {
         category: String,
         qualityFilter: CaptureQualityFilter,
         intervalMinutes: Int,
+        syncPlusLists: Boolean,
+        includePublicCatalog: Boolean,
+        autoPruneOffline: Boolean,
     ) {
         loopJob?.cancel()
         loopJob = serviceScope.launch {
@@ -145,6 +166,9 @@ class AutoCaptureService : Service() {
                         country = country,
                         category = category,
                         qualityFilter = qualityFilter,
+                        syncPlusLists = syncPlusLists,
+                        includePublicCatalog = includePublicCatalog,
+                        autoPruneOffline = autoPruneOffline,
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -165,11 +189,13 @@ class AutoCaptureService : Service() {
                 val waitMs = intervalMinutes * 60_000L
                 val current = AutoCaptureController.state.value
                 AutoCaptureController.update {
-                    it.copy(statusText = "Próxima varredura em ${intervalMinutes} min • +${current.totalAdded} adicionados")
+                    it.copy(
+                        statusText = "Próx. em ${intervalMinutes}m • +${current.totalAdded} online • -${current.totalPrunedOffline} offline",
+                    )
                 }
                 updateNotification(
                     title = "StreamPulse 24h • $sourceCode",
-                    text = "Ativo • +${current.totalAdded} canais válidos • Próx. em ${intervalMinutes} min",
+                    text = "Ativo • +${current.totalAdded} online • -${current.totalPrunedOffline} removidos • Próx. ${intervalMinutes}m",
                 )
                 delay(waitMs)
             }
@@ -183,118 +209,252 @@ class AutoCaptureService : Service() {
         country: String,
         category: String,
         qualityFilter: CaptureQualityFilter,
+        syncPlusLists: Boolean,
+        includePublicCatalog: Boolean,
+        autoPruneOffline: Boolean,
     ) {
         val currentState = AutoCaptureController.state.value
-        val forceRefresh = currentState.cyclesCompleted % 4 == 0 || !scanner.hasCachedCatalog()
-
-        AutoCaptureController.update {
-            it.copy(
-                statusText = if (forceRefresh) "Atualizando catálogo aberto..." else "Selecionando lote de canais abertos...",
-                lastError = null,
-            )
-        }
-        updateNotification(
-            title = "StreamPulse 24h • $sourceCode",
-            text = "Verificando canais abertos (${qualityFilter.label})...",
-        )
-
-        if (forceRefresh) {
-            scanner.loadTvCatalog(
-                forceRefresh = true,
-                countryCode = country,
-                categoryId = category,
-                accessFilter = CatalogAccessFilter.OPEN_WITH_STREAM,
-                keyword = "",
-                maxResults = 1500,
-                onProgress = {},
-            )
-        }
-
-        // Only open/public streams — never closed/pay-TV feeds
-        val openCandidates = scanner.getAllAvailableOpenFromCatalog(
-            countryCode = country,
-            categoryId = category,
-            keyword = "",
-        ).filter { it.hasPublicStream && it.url.startsWith("http", ignoreCase = true) }
-
-        if (openCandidates.isEmpty()) {
-            AutoCaptureController.update {
-                it.copy(
-                    cyclesCompleted = it.cyclesCompleted + 1,
-                    lastCheckedCount = 0,
-                    lastCycleAt = System.currentTimeMillis(),
-                    statusText = "Nenhum stream aberto encontrado para este filtro.",
-                )
-            }
-            return
-        }
-
-        val existingUrls = cloudRepo.getSourceChannelsSnapshot(sourceId)
+        val existingChannels = cloudRepo.getSourceChannelsSnapshot(sourceId)
+        val existingUrls = existingChannels
             .filter { it.hasStream && it.streamUrl.isNotBlank() }
             .map { it.streamUrl }
-            .toSet()
+            .toMutableSet()
 
-        val freshPool = openCandidates.filter { it.url !in existingUrls }
-        val pool = freshPool.ifEmpty { openCandidates }
-        val batchSize = 40
-        val startOffset = AutoCaptureController.getAndAdvanceOffset(this, batchSize, pool.size)
-        val batch = buildList(minOf(batchSize, pool.size)) {
-            for (i in 0 until minOf(batchSize, pool.size)) {
-                add(pool[(startOffset + i) % pool.size])
+        var addedPlus = 0
+        var addedPublic = 0
+        var prunedCount = 0
+        var checkedTotal = 0
+        var sourceChanged = false
+        var latestChannels = existingChannels
+
+        // 1) Sync ONLINE channels from saved M3U_Plus lists in Cofre M3U+
+        val savedPlusLists = if (syncPlusLists) VaultManager.loadSavedPlaylists(this) else emptyList()
+        AutoCaptureController.update { it.copy(plusListCount = savedPlusLists.size, lastError = null) }
+
+        if (syncPlusLists && savedPlusLists.isNotEmpty()) {
+            AutoCaptureController.update {
+                it.copy(statusText = "Lendo ${savedPlusLists.size} lista(s) Plus salva(s)...")
             }
-        }
+            updateNotification(
+                title = "StreamPulse 24h • $sourceCode",
+                text = "Sincronizando listas Plus online...",
+            )
 
-        AutoCaptureController.update {
-            it.copy(statusText = "Testando ${batch.size} stream(s) abertos (${qualityFilter.label})...")
-        }
+            val plusCandidates = mutableListOf<ExtractedVaultItem>()
+            for (saved in savedPlusLists.take(5)) {
+                val extracted = M3uPlusExtractor.fetchAndExtract(saved.url).getOrNull()?.first.orEmpty()
+                // Prioritize fresh channels not yet inside the source, live first
+                val fresh = extracted
+                    .filter { it.originalUrl.startsWith("http", ignoreCase = true) && it.originalUrl !in existingUrls }
+                    .sortedBy { if (it.contentType == VaultContentType.LIVE) 0 else 1 }
+                plusCandidates.addAll(fresh)
+            }
 
-        val semaphore = Semaphore(4)
-        val verified = coroutineScope {
-            batch.map { item ->
-                async {
-                    semaphore.withPermit {
-                        runCatching { scanner.probeStream(item) }.getOrNull()
+            val dedupedPlus = plusCandidates.distinctBy { it.originalUrl }
+            if (dedupedPlus.isNotEmpty()) {
+                val batchSize = 80
+                val startOffset = AutoCaptureController.getAndAdvancePlusOffset(this, batchSize, dedupedPlus.size)
+                val batch = buildList(minOf(batchSize, dedupedPlus.size)) {
+                    for (i in 0 until minOf(batchSize, dedupedPlus.size)) {
+                        add(dedupedPlus[(startOffset + i) % dedupedPlus.size])
                     }
                 }
-            }.awaitAll()
-                .filterNotNull()
-                .filter { probed -> isAcceptableOpenStream(probed, qualityFilter) }
-        }
-
-        var addedCount = 0
-        var lastUri = currentState.lastM3u8Uri
-        if (verified.isNotEmpty()) {
-            val result = cloudRepo.addVerifiedChannelsToSourceById(sourceId, verified)
-            result.onSuccess { (added, updatedChannels) ->
-                addedCount = added
-                val sourceSnap = cloudRepo.getSourceSnapshot(sourceId)
-                if (sourceSnap != null && updatedChannels.isNotEmpty()) {
-                    M3u8HttpLinkServer.updatePlaylist(applicationContext, sourceSnap, updatedChannels)
-                    runCatching {
-                        ExternalPlaylistPublisher.publishIfConfigured(applicationContext, sourceSnap, updatedChannels)
-                    }
-                    lastUri = runCatching {
-                        M3u8LinkExporter.getOrCreateUri(applicationContext, sourceSnap, updatedChannels).toString()
-                    }.getOrDefault(lastUri)
-                }
-            }.onFailure { err ->
+                checkedTotal += batch.size
                 AutoCaptureController.update {
-                    it.copy(lastError = err.localizedMessage ?: "Falha ao enviar para a nuvem.")
+                    it.copy(statusText = "Testando ${batch.size} canal(is) de lista Plus...")
+                }
+
+                val probedMap = M3uPlusExtractor.probeBatch(batch, maxProbe = batchSize) { done, total, _, online ->
+                    AutoCaptureController.update {
+                        it.copy(statusText = "Lista Plus: $done/$total testados • $online online")
+                    }
+                }
+                val onlinePlus = probedMap.values
+                    .filter { it.isOnline == true && !it.isEncrypted }
+                    .map { it.toScannedStreamItem() }
+
+                if (onlinePlus.isNotEmpty()) {
+                    cloudRepo.addVerifiedChannelsToSourceById(sourceId, onlinePlus)
+                        .onSuccess { (added, updated) ->
+                            addedPlus = added
+                            if (added > 0) {
+                                sourceChanged = true
+                                latestChannels = updated
+                                onlinePlus.forEach { existingUrls.add(it.url) }
+                            }
+                        }
+                        .onFailure { err ->
+                            AutoCaptureController.update {
+                                it.copy(lastError = err.localizedMessage ?: "Falha ao enviar canais Plus.")
+                            }
+                        }
                 }
             }
         }
 
+        // 2) Scan open public catalogs (if enabled)
+        if (includePublicCatalog) {
+            val forceRefresh = currentState.cyclesCompleted % 4 == 0 || !scanner.hasCachedCatalog()
+            AutoCaptureController.update {
+                it.copy(
+                    statusText = if (forceRefresh) "Atualizando catálogo aberto..." else "Selecionando canais abertos...",
+                )
+            }
+            if (forceRefresh) {
+                scanner.loadTvCatalog(
+                    forceRefresh = true,
+                    countryCode = country,
+                    categoryId = category,
+                    accessFilter = CatalogAccessFilter.OPEN_WITH_STREAM,
+                    keyword = "",
+                    maxResults = 1500,
+                    onProgress = {},
+                )
+            }
+
+            val openCandidates = scanner.getAllAvailableOpenFromCatalog(
+                countryCode = country,
+                categoryId = category,
+                keyword = "",
+            ).filter { it.hasPublicStream && it.url.startsWith("http", ignoreCase = true) }
+
+            if (openCandidates.isNotEmpty()) {
+                val freshPool = openCandidates.filter { it.url !in existingUrls }
+                val pool = freshPool.ifEmpty { openCandidates }
+                val batchSize = 40
+                val startOffset = AutoCaptureController.getAndAdvanceOffset(this, batchSize, pool.size)
+                val batch = buildList(minOf(batchSize, pool.size)) {
+                    for (i in 0 until minOf(batchSize, pool.size)) {
+                        add(pool[(startOffset + i) % pool.size])
+                    }
+                }
+                checkedTotal += batch.size
+                AutoCaptureController.update {
+                    it.copy(statusText = "Testando ${batch.size} stream(s) abertos (${qualityFilter.label})...")
+                }
+
+                val semaphore = Semaphore(4)
+                val verified = coroutineScope {
+                    batch.map { item ->
+                        async {
+                            semaphore.withPermit {
+                                runCatching { scanner.probeStream(item) }.getOrNull()
+                            }
+                        }
+                    }.awaitAll()
+                        .filterNotNull()
+                        .filter { probed -> isAcceptableOpenStream(probed, qualityFilter) }
+                }
+
+                if (verified.isNotEmpty()) {
+                    cloudRepo.addVerifiedChannelsToSourceById(sourceId, verified)
+                        .onSuccess { (added, updated) ->
+                            addedPublic = added
+                            if (added > 0) {
+                                sourceChanged = true
+                                latestChannels = updated
+                            }
+                        }
+                        .onFailure { err ->
+                            AutoCaptureController.update {
+                                it.copy(lastError = err.localizedMessage ?: "Falha ao enviar para a nuvem.")
+                            }
+                        }
+                }
+            }
+        }
+
+        // 3) Audit existing channels & remove confirmed-offline entries (2-strike rule)
+        if (autoPruneOffline && latestChannels.isNotEmpty()) {
+            val streamChannels = latestChannels.filter { it.hasStream && it.streamUrl.startsWith("http", ignoreCase = true) }
+            if (streamChannels.isNotEmpty()) {
+                val auditSize = 30
+                val startOffset = AutoCaptureController.getAndAdvanceAuditOffset(this, auditSize, streamChannels.size)
+                val auditBatch = buildList(minOf(auditSize, streamChannels.size)) {
+                    for (i in 0 until minOf(auditSize, streamChannels.size)) {
+                        add(streamChannels[(startOffset + i) % streamChannels.size])
+                    }
+                }
+                checkedTotal += auditBatch.size
+                AutoCaptureController.update {
+                    it.copy(statusText = "Auditando ${auditBatch.size} canais da fonte (online-only)...")
+                }
+
+                val auditItems = auditBatch.map { ch -> ch.toAuditVaultItem() }
+                val probedAudit = M3uPlusExtractor.probeBatch(auditItems, maxProbe = auditSize) { _, _, _, _ -> }
+                val toRemove = mutableSetOf<String>()
+
+                auditBatch.forEach { ch ->
+                    val probed = probedAudit[ch.id]
+                    if (probed?.isOnline == true) {
+                        offlineStrikeCounts.remove(ch.id)
+                    } else if (probed?.isOnline == false) {
+                        val strikes = (offlineStrikeCounts[ch.id] ?: 0) + 1
+                        if (strikes >= 2) {
+                            toRemove.add(ch.id)
+                            offlineStrikeCounts.remove(ch.id)
+                        } else {
+                            offlineStrikeCounts[ch.id] = strikes
+                        }
+                    }
+                }
+
+                if (toRemove.isNotEmpty()) {
+                    cloudRepo.removeOfflineChannelsById(sourceId, toRemove)
+                        .onSuccess { (removed, updated) ->
+                            prunedCount = removed
+                            if (removed > 0) {
+                                sourceChanged = true
+                                latestChannels = updated
+                            }
+                        }
+                }
+            }
+        }
+
+        // 4) Sync local HTTP .m3u8 server, FileProvider file & external HTTPS URL (GitHub Gist / Cloudflare)
+        var lastUri = currentState.lastM3u8Uri
+        if (sourceChanged || currentState.cyclesCompleted == 0) {
+            val sourceSnap = cloudRepo.getSourceSnapshot(sourceId)
+            if (sourceSnap != null && latestChannels.isNotEmpty()) {
+                M3u8HttpLinkServer.updatePlaylist(applicationContext, sourceSnap, latestChannels)
+                runCatching {
+                    ExternalPlaylistPublisher.publishIfConfigured(applicationContext, sourceSnap, latestChannels)
+                }
+                lastUri = runCatching {
+                    M3u8LinkExporter.getOrCreateUri(applicationContext, sourceSnap, latestChannels).toString()
+                }.getOrDefault(lastUri)
+            }
+        }
+
+        val totalAddedThisCycle = addedPlus + addedPublic
         AutoCaptureController.update {
             it.copy(
                 cyclesCompleted = it.cyclesCompleted + 1,
-                lastCheckedCount = batch.size,
-                totalAdded = it.totalAdded + addedCount,
+                lastCheckedCount = checkedTotal,
+                totalAdded = it.totalAdded + totalAddedThisCycle,
+                totalPlusAdded = it.totalPlusAdded + addedPlus,
+                totalPrunedOffline = it.totalPrunedOffline + prunedCount,
                 lastCycleAt = System.currentTimeMillis(),
                 lastM3u8Uri = lastUri,
-                statusText = "Ciclo #${it.cyclesCompleted + 1}: ${verified.size} válido(s), +$addedCount novo(s) em $sourceName",
+                statusText = "Ciclo #${it.cyclesCompleted + 1}: +$addedPlus Plus • +$addedPublic aberto • -$prunedCount offline ($sourceName)",
             )
         }
     }
+
+    private fun CloudSourceChannel.toAuditVaultItem(): ExtractedVaultItem = ExtractedVaultItem(
+        id = id,
+        name = name,
+        originalUrl = streamUrl,
+        category = category,
+        contentType = VaultContentType.LIVE,
+        format = "STREAM",
+        logoUrl = logoUrl,
+        tvgId = tvgId,
+        country = country,
+        quality = quality,
+        host = "",
+    )
 
     private fun isAcceptableOpenStream(item: ScannedStreamItem, filter: CaptureQualityFilter): Boolean {
         if (item.isOnline != true) return false
@@ -371,10 +531,10 @@ class AutoCaptureService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Captura 24h StreamPulse",
+                "Sincronização 24h StreamPulse",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Monitora streams públicos abertos em alta qualidade e atualiza sua fonte na nuvem."
+                description = "Sincroniza apenas canais online (listas Plus e catálogo aberto) e atualiza a URL fonte."
             }
             nm.createNotificationChannel(channel)
         }
@@ -392,6 +552,9 @@ class AutoCaptureService : Service() {
         const val EXTRA_CATEGORY = "extra_category"
         const val EXTRA_QUALITY = "extra_quality"
         const val EXTRA_INTERVAL_MIN = "extra_interval_min"
+        const val EXTRA_SYNC_PLUS = "extra_sync_plus"
+        const val EXTRA_INCLUDE_PUBLIC = "extra_include_public"
+        const val EXTRA_PRUNE_OFFLINE = "extra_prune_offline"
 
         fun start(
             context: Context,
@@ -402,6 +565,9 @@ class AutoCaptureService : Service() {
             category: String,
             qualityFilter: CaptureQualityFilter,
             intervalMinutes: Int,
+            syncPlusLists: Boolean = true,
+            includePublicCatalog: Boolean = true,
+            autoPruneOffline: Boolean = true,
         ) {
             val intent = Intent(context, AutoCaptureService::class.java).apply {
                 putExtra(EXTRA_SOURCE_ID, sourceId)
@@ -411,6 +577,9 @@ class AutoCaptureService : Service() {
                 putExtra(EXTRA_CATEGORY, category)
                 putExtra(EXTRA_QUALITY, qualityFilter.name)
                 putExtra(EXTRA_INTERVAL_MIN, intervalMinutes)
+                putExtra(EXTRA_SYNC_PLUS, syncPlusLists)
+                putExtra(EXTRA_INCLUDE_PUBLIC, includePublicCatalog)
+                putExtra(EXTRA_PRUNE_OFFLINE, autoPruneOffline)
             }
             ContextCompat.startForegroundService(context, intent)
         }

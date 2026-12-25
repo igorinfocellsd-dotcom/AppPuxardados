@@ -122,10 +122,37 @@ object ExternalPlaylistPublisher {
         source: CloudSource,
         channels: List<CloudSourceChannel>,
         config: ExternalPublishConfig,
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<String> {
         val openCount = channels.count { it.hasStream && it.streamUrl.isNotBlank() }
         if (openCount == 0) {
-            return@withContext Result.failure(IllegalArgumentException("Adicione ao menos 1 canal aberto antes de publicar."))
+            return Result.failure(IllegalArgumentException("Adicione ao menos 1 canal aberto antes de publicar."))
+        }
+        val fileName = M3u8LinkExporter.getPlaylistFileName(source)
+        val m3uContent = CloudSourceUtils.buildSourceM3uExport(source, channels)
+        return publishRaw(
+            context = context,
+            sourceId = source.id,
+            sourceCode = source.code,
+            sourceName = source.name,
+            fileName = fileName,
+            m3uContent = m3uContent,
+            itemCount = openCount,
+            config = config,
+        )
+    }
+
+    suspend fun publishRaw(
+        context: Context,
+        sourceId: String,
+        sourceCode: String,
+        sourceName: String,
+        fileName: String,
+        m3uContent: String,
+        itemCount: Int,
+        config: ExternalPublishConfig,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (itemCount <= 0 || m3uContent.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Nenhum link disponível para publicar."))
         }
 
         saveCredentials(
@@ -136,22 +163,25 @@ object ExternalPlaylistPublisher {
             customBearerToken = config.customBearerToken,
         )
 
-        val fileName = M3u8LinkExporter.getPlaylistFileName(source)
-        val m3uContent = CloudSourceUtils.buildSourceM3uExport(source, channels)
+        val safeFileName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "streampulse.m3u8" }
+            .let { if (it.endsWith(".m3u8", true) || it.endsWith(".m3u", true)) it else "$it.m3u8" }
 
         when (config.mode) {
             ExternalPublishMode.GITHUB_GIST -> publishToGitHubGist(
                 context = context,
-                source = source,
-                fileName = fileName,
+                sourceId = sourceId,
+                sourceCode = sourceCode,
+                sourceName = sourceName,
+                fileName = safeFileName,
                 m3uContent = m3uContent,
                 token = config.githubToken.trim(),
                 existingGistId = config.gistId.trim(),
             )
             ExternalPublishMode.CUSTOM_ENDPOINT -> publishToCustomEndpoint(
                 context = context,
-                source = source,
-                fileName = fileName,
+                sourceId = sourceId,
+                sourceCode = sourceCode,
+                fileName = safeFileName,
                 m3uContent = m3uContent,
                 endpointUrl = config.customEndpointUrl.trim(),
                 bearerToken = config.customBearerToken.trim(),
@@ -161,7 +191,9 @@ object ExternalPlaylistPublisher {
 
     private fun publishToGitHubGist(
         context: Context,
-        source: CloudSource,
+        sourceId: String,
+        sourceCode: String,
+        sourceName: String,
         fileName: String,
         m3uContent: String,
         token: String,
@@ -173,7 +205,7 @@ object ExternalPlaylistPublisher {
             put(fileName, JSONObject().put("content", m3uContent))
         }
         val payload = JSONObject().apply {
-            put("description", "StreamPulse Playlist — ${source.name} (${source.code})")
+            put("description", "StreamPulse Playlist — $sourceName ($sourceCode)")
             put("public", false)
             put("files", filesJson)
         }
@@ -198,7 +230,9 @@ object ExternalPlaylistPublisher {
                     // Existing gist deleted on GitHub; recreate cleanly
                     return@runCatching publishToGitHubGist(
                         context = context,
-                        source = source,
+                        sourceId = sourceId,
+                        sourceCode = sourceCode,
+                        sourceName = sourceName,
                         fileName = fileName,
                         m3uContent = m3uContent,
                         token = token,
@@ -224,14 +258,15 @@ object ExternalPlaylistPublisher {
                 rawUrlFromApi
             }
             require(permanentRawUrl.startsWith("https://")) { "Não foi possível obter a URL raw do Gist." }
-            savePublishedResult(context, source.id, permanentRawUrl, gistId)
+            savePublishedResult(context, sourceId, permanentRawUrl, gistId)
             permanentRawUrl
         }
     }
 
     private fun publishToCustomEndpoint(
         context: Context,
-        source: CloudSource,
+        sourceId: String,
+        sourceCode: String,
         fileName: String,
         m3uContent: String,
         endpointUrl: String,
@@ -251,7 +286,7 @@ object ExternalPlaylistPublisher {
             .url(targetUrl)
             .header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
             .header("X-Playlist-Filename", fileName)
-            .header("X-Source-Code", source.code)
+            .header("X-Source-Code", sourceCode)
             .put(m3uContent.toRequestBody(m3uMediaType))
 
         if (bearerToken.isNotBlank()) {
@@ -272,7 +307,7 @@ object ExternalPlaylistPublisher {
                 else -> targetUrl
             }.ifBlank { targetUrl }
 
-            savePublishedResult(context, source.id, returnedUrl, "")
+            savePublishedResult(context, sourceId, returnedUrl, "")
             returnedUrl
         }
     }
