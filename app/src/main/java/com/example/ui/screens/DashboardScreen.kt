@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -115,15 +116,16 @@ fun DashboardScreen(
         painterResource(R.drawable.img_studio_banner)
     } else null
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val isWide = maxWidth >= 600.dp
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                .widthIn(max = 1040.dp),
+            contentPadding = PaddingValues(horizontal = if (isWide) 24.dp else 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
@@ -293,24 +295,60 @@ fun DashboardScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TelemetryStatCard(
-                        label = "Códigos",
-                        value = "${channels.size}",
-                        accent = MaterialTheme.colorScheme.primary,
-                        icon = Icons.Filled.LiveTv,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TelemetryStatCard(
-                        label = "Online",
-                        value = "$onlineCount",
-                        accent = MaterialTheme.colorScheme.secondary,
-                        icon = Icons.Filled.NetworkCheck,
-                        modifier = Modifier.weight(1f),
-                    )
+                if (isWide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TelemetryStatCard(
+                            label = "Códigos",
+                            value = "${channels.size}",
+                            accent = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Filled.LiveTv,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatCard(
+                            label = "Online",
+                            value = "$onlineCount",
+                            accent = MaterialTheme.colorScheme.secondary,
+                            icon = Icons.Filled.NetworkCheck,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatCard(
+                            label = "Capturados",
+                            value = "${capturedHistory.size}",
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            icon = Icons.Outlined.CloudDownload,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatCard(
+                            label = "Latência",
+                            value = if (avgLatency != null) "${avgLatency}ms" else "—",
+                            accent = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Filled.Speed,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TelemetryStatCard(
+                            label = "Códigos",
+                            value = "${channels.size}",
+                            accent = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Filled.LiveTv,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatCard(
+                            label = "Online",
+                            value = "$onlineCount",
+                            accent = MaterialTheme.colorScheme.secondary,
+                            icon = Icons.Filled.NetworkCheck,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
@@ -391,25 +429,27 @@ fun DashboardScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TelemetryStatCard(
-                        label = "Capturados",
-                        value = "${capturedHistory.size}",
-                        accent = MaterialTheme.colorScheme.tertiary,
-                        icon = Icons.Outlined.CloudDownload,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TelemetryStatCard(
-                        label = "Latência",
-                        value = if (avgLatency != null) "${avgLatency}ms" else "—",
-                        accent = MaterialTheme.colorScheme.primary,
-                        icon = Icons.Filled.Speed,
-                        modifier = Modifier.weight(1f),
-                    )
+                if (!isWide) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TelemetryStatCard(
+                            label = "Capturados",
+                            value = "${capturedHistory.size}",
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            icon = Icons.Outlined.CloudDownload,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatCard(
+                            label = "Latência",
+                            value = if (avgLatency != null) "${avgLatency}ms" else "—",
+                            accent = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Filled.Speed,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 

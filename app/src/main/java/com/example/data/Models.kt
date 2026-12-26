@@ -5,7 +5,7 @@ import androidx.room.PrimaryKey
 
 enum class AppTab(val label: String) {
     DASHBOARD("Painel"),
-    CAPTURE("Capturar"),
+    CAPTURE("Navegador"),
     SOURCE("Fonte"),
     CODES("Códigos"),
     INSPECTOR("Inspetor"),

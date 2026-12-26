@@ -189,6 +189,16 @@ object ExternalPlaylistPublisher {
         }
     }
 
+    private fun sanitizeToken(raw: String): String =
+        raw.trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .removePrefix("token ")
+            .removePrefix("Token ")
+            .trim()
+            .trim('"', '\'')
+            .replace(Regex("\\s+"), "")
+
     private fun publishToGitHubGist(
         context: Context,
         sourceId: String,
@@ -199,7 +209,8 @@ object ExternalPlaylistPublisher {
         token: String,
         existingGistId: String,
     ): Result<String> = runCatching {
-        require(token.isNotBlank()) { "Informe seu token pessoal do GitHub (permissão gist)." }
+        val cleanToken = sanitizeToken(token)
+        require(cleanToken.isNotBlank()) { "Informe seu token pessoal do GitHub (permissão gist)." }
 
         val filesJson = JSONObject().apply {
             put(fileName, JSONObject().put("content", m3uContent))
@@ -210,14 +221,15 @@ object ExternalPlaylistPublisher {
             put("files", filesJson)
         }
 
-        val isUpdate = existingGistId.isNotBlank()
-        val url = if (isUpdate) "https://api.github.com/gists/$existingGistId" else "https://api.github.com/gists"
+        val cleanGistId = existingGistId.trim()
+        val isUpdate = cleanGistId.isNotBlank()
+        val url = if (isUpdate) "https://api.github.com/gists/$cleanGistId" else "https://api.github.com/gists"
         val body = payload.toString().toRequestBody(jsonMediaType)
 
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github+json")
-            .header("Authorization", "Bearer $token")
+            .header("Authorization", "Bearer $cleanToken")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "StreamPulse-Android/1.0")
 
@@ -227,7 +239,8 @@ object ExternalPlaylistPublisher {
             val responseText = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 if (isUpdate && response.code == 404) {
-                    // Existing gist deleted on GitHub; recreate cleanly
+                    // Existing gist deleted on GitHub; clear saved link/id and recreate cleanly
+                    clearPublishedLink(context, sourceId)
                     return@runCatching publishToGitHubGist(
                         context = context,
                         sourceId = sourceId,
@@ -235,16 +248,31 @@ object ExternalPlaylistPublisher {
                         sourceName = sourceName,
                         fileName = fileName,
                         m3uContent = m3uContent,
-                        token = token,
+                        token = cleanToken,
                         existingGistId = "",
                     ).getOrThrow()
                 }
+                val scopes = response.header("X-OAuth-Scopes").orEmpty().lowercase()
                 val message = runCatching { JSONObject(responseText).optString("message") }.getOrDefault("")
-                error("GitHub HTTP ${response.code}${if (message.isNotBlank()) ": $message" else ""}")
+                val friendlyError = when (response.code) {
+                    401 -> "GitHub HTTP 401: token inválido ou expirado. Gere um novo Token (classic) com 'gist'."
+                    403 -> "GitHub HTTP 403: sem permissão para criar Gist. Confirme o escopo 'gist' (Leitura e Escrita)."
+                    404 -> {
+                        if (cleanToken.startsWith("github_pat_")) {
+                            "GitHub HTTP 404: tokens Fine-grained costumam falhar em Gist. Gere um Token (classic) começando com 'ghp_' e marque 'gist'."
+                        } else if (scopes.isNotBlank() && "gist" !in scopes) {
+                            "GitHub HTTP 404: seu token não tem a permissão 'gist' (escopos atuais: $scopes). Gere outro marcando 'gist'."
+                        } else {
+                            "GitHub HTTP 404: recurso não encontrado ou token sem escopo 'gist'. Verifique se o token 'ghp_' tem a caixinha 'gist' marcada."
+                        }
+                    }
+                    else -> "GitHub HTTP ${response.code}${if (message.isNotBlank()) ": $message" else ""}"
+                }
+                error(friendlyError)
             }
 
             val json = JSONObject(responseText)
-            val gistId = json.optString("id", existingGistId)
+            val gistId = json.optString("id", cleanGistId)
             val ownerLogin = json.optJSONObject("owner")?.optString("login").orEmpty()
             val rawUrlFromApi = json.optJSONObject("files")
                 ?.optJSONObject(fileName)

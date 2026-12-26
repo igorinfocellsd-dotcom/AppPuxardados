@@ -48,9 +48,18 @@ data class BrowserSessionStream(
     val timestamp: Long = System.currentTimeMillis(),
 )
 
+data class NavEntry(
+    val tab: AppTab,
+    val captureSubTab: Int = 0,
+    val selectedSourceId: String? = null,
+    val isVaultOpen: Boolean = false,
+)
+
 data class AppUiState(
     val activeTab: AppTab = AppTab.DASHBOARD,
     val playerTarget: PlayerTarget? = null,
+    val isVaultOpen: Boolean = false,
+    val backStack: List<NavEntry> = emptyList(),
     val searchQuery: String = "",
     val selectedCategory: String = "Todos",
     val checkingChannelIds: Set<Long> = emptySet(),
@@ -84,7 +93,40 @@ data class AppUiState(
     val isLoadingSourceChannels: Boolean = false,
     val showCreateSourceDialog: Boolean = false,
     val defaultUseCurrentScanForDialog: Boolean = false,
-)
+) {
+    fun currentNavEntry(): NavEntry = NavEntry(
+        tab = activeTab,
+        captureSubTab = captureSubTab,
+        selectedSourceId = selectedSourceId,
+        isVaultOpen = isVaultOpen,
+    )
+
+    val canNavigateBack: Boolean
+        get() = backStack.isNotEmpty() ||
+            isVaultOpen ||
+            selectedSourceId != null ||
+            (activeTab == AppTab.CAPTURE && captureSubTab != 0) ||
+            activeTab != AppTab.DASHBOARD
+
+    val previousScreenLabel: String
+        get() {
+            val prev = backStack.lastOrNull() ?: return when {
+                activeTab == AppTab.CAPTURE && captureSubTab != 0 -> "Navegador"
+                activeTab != AppTab.DASHBOARD -> "Início"
+                else -> ""
+            }
+            return when {
+                prev.isVaultOpen -> "Cofre M3U+"
+                prev.tab == AppTab.SOURCE && prev.selectedSourceId != null -> "Detalhes da Fonte"
+                prev.tab == AppTab.CAPTURE -> when (prev.captureSubTab) {
+                    1 -> "Varredura"
+                    2 -> "Histórico"
+                    else -> "Navegador"
+                }
+                else -> prev.tab.label
+            }
+        }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
@@ -155,8 +197,80 @@ class MainViewModel(
         }
     }
 
+    private fun pushCurrentToBackStack(state: AppUiState): List<NavEntry> {
+        val current = state.currentNavEntry()
+        val stack = state.backStack
+        return if (stack.lastOrNull() == current) stack else (stack + current).takeLast(30)
+    }
+
     fun selectTab(tab: AppTab) {
-        _uiState.update { it.copy(activeTab = tab) }
+        _uiState.update { state ->
+            if (state.activeTab == tab && !state.isVaultOpen) {
+                state
+            } else {
+                state.copy(
+                    backStack = pushCurrentToBackStack(state),
+                    activeTab = tab,
+                    isVaultOpen = false,
+                )
+            }
+        }
+    }
+
+    fun openVault() {
+        _uiState.update { state ->
+            if (state.isVaultOpen) {
+                state
+            } else {
+                state.copy(
+                    backStack = pushCurrentToBackStack(state),
+                    isVaultOpen = true,
+                    playerTarget = null,
+                )
+            }
+        }
+    }
+
+    fun navigateBack(): Boolean {
+        val state = _uiState.value
+        if (state.playerTarget != null) {
+            _uiState.update { it.copy(playerTarget = null) }
+            return true
+        }
+        val prev = state.backStack.lastOrNull()
+        if (prev != null) {
+            selectedSourceIdFlow.value = prev.selectedSourceId
+            _uiState.update {
+                it.copy(
+                    backStack = it.backStack.dropLast(1),
+                    activeTab = prev.tab,
+                    captureSubTab = prev.captureSubTab,
+                    selectedSourceId = prev.selectedSourceId,
+                    isVaultOpen = prev.isVaultOpen,
+                )
+            }
+            return true
+        }
+        return when {
+            state.isVaultOpen -> {
+                _uiState.update { it.copy(isVaultOpen = false) }
+                true
+            }
+            state.selectedSourceId != null -> {
+                selectedSourceIdFlow.value = null
+                _uiState.update { it.copy(selectedSourceId = null) }
+                true
+            }
+            state.activeTab == AppTab.CAPTURE && state.captureSubTab != 0 -> {
+                _uiState.update { it.copy(captureSubTab = 0) }
+                true
+            }
+            state.activeTab != AppTab.DASHBOARD -> {
+                _uiState.update { it.copy(activeTab = AppTab.DASHBOARD) }
+                true
+            }
+            else -> false
+        }
     }
 
     fun toggleTheme() {
@@ -232,8 +346,27 @@ class MainViewModel(
 
     fun selectCloudSource(source: CloudSource?) {
         val id = source?.id
+        if (id == null) {
+            val top = _uiState.value.backStack.lastOrNull()
+            if (_uiState.value.selectedSourceId != null && top != null && top.tab == AppTab.SOURCE && top.selectedSourceId == null) {
+                navigateBack()
+            } else {
+                selectedSourceIdFlow.value = null
+                _uiState.update { it.copy(selectedSourceId = null) }
+            }
+            return
+        }
         selectedSourceIdFlow.value = id
-        _uiState.update { it.copy(selectedSourceId = id) }
+        _uiState.update { state ->
+            if (state.selectedSourceId == id) {
+                state
+            } else {
+                state.copy(
+                    backStack = pushCurrentToBackStack(state),
+                    selectedSourceId = id,
+                )
+            }
+        }
     }
 
     fun createSeparateCloudSource(
@@ -303,11 +436,13 @@ class MainViewModel(
                     selectedSourceIdFlow.value = created.id
                     _uiState.update {
                         it.copy(
+                            backStack = pushCurrentToBackStack(it),
                             isBuildingSource = false,
                             showCreateSourceDialog = false,
                             sourceBuildStatus = "Fonte ${created.code} ativa na nuvem com ${created.channelCount} canais.",
                             activeTab = AppTab.SOURCE,
                             selectedSourceId = created.id,
+                            isVaultOpen = false,
                         )
                     }
                     showMessage("Fonte \"${created.name}\" (${created.code}) criada na nuvem!")
@@ -559,11 +694,15 @@ class MainViewModel(
             showMessage("Cole uma URL .m3u8 para inspecionar.")
             return
         }
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val shouldPush = switchToTab && (state.activeTab != AppTab.INSPECTOR || state.isVaultOpen)
+            state.copy(
+                backStack = if (shouldPush) pushCurrentToBackStack(state) else state.backStack,
                 inspectorUrl = clean,
                 inspectorLoading = true,
-                activeTab = if (switchToTab) AppTab.INSPECTOR else it.activeTab,
+                activeTab = if (switchToTab) AppTab.INSPECTOR else state.activeTab,
+                isVaultOpen = if (switchToTab) false else state.isVaultOpen,
+                playerTarget = if (switchToTab) null else state.playerTarget,
             )
         }
         viewModelScope.launch {
@@ -577,11 +716,14 @@ class MainViewModel(
     }
 
     fun openInBrowser(url: String) {
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val shouldPush = state.activeTab != AppTab.CAPTURE || state.captureSubTab != 0 || state.isVaultOpen
+            state.copy(
+                backStack = if (shouldPush) pushCurrentToBackStack(state) else state.backStack,
                 browserUrl = StreamUtils.normalizeUrl(url),
                 activeTab = AppTab.CAPTURE,
                 captureSubTab = 0,
+                isVaultOpen = false,
             )
         }
     }
@@ -656,11 +798,28 @@ class MainViewModel(
     fun buildJsonExportText(): String = StreamUtils.buildJsonExport(channels.value)
 
     fun selectCaptureSubTab(index: Int) {
-        _uiState.update { it.copy(captureSubTab = index) }
+        _uiState.update { state ->
+            if (state.captureSubTab == index) {
+                state
+            } else {
+                state.copy(
+                    backStack = if (state.activeTab == AppTab.CAPTURE) pushCurrentToBackStack(state) else state.backStack,
+                    captureSubTab = index,
+                )
+            }
+        }
     }
 
     fun openGlobalScan() {
-        _uiState.update { it.copy(activeTab = AppTab.CAPTURE, captureSubTab = 1) }
+        _uiState.update { state ->
+            val shouldPush = state.activeTab != AppTab.CAPTURE || state.captureSubTab != 1 || state.isVaultOpen
+            state.copy(
+                backStack = if (shouldPush) pushCurrentToBackStack(state) else state.backStack,
+                activeTab = AppTab.CAPTURE,
+                captureSubTab = 1,
+                isVaultOpen = false,
+            )
+        }
     }
 
     fun updateScanMode(mode: ScanMode) {

@@ -52,26 +52,56 @@ object StreamUtils {
     fun isStreamUrl(url: String, mimeType: String? = null): Boolean {
         val lower = url.lowercase().substringBefore('#')
         val pathPart = lower.substringBefore('?')
+        val queryPart = if ('?' in lower) lower.substringAfter('?') else ""
+
+        // Skip obvious non-stream static assets
+        if (pathPart.endsWith(".css") || pathPart.endsWith(".js") || pathPart.endsWith(".png") ||
+            pathPart.endsWith(".jpg") || pathPart.endsWith(".jpeg") || pathPart.endsWith(".webp") ||
+            pathPart.endsWith(".svg") || pathPart.endsWith(".gif") || pathPart.endsWith(".woff2") ||
+            pathPart.endsWith(".woff") || pathPart.endsWith(".ico")
+        ) {
+            return false
+        }
+
         if (pathPart.endsWith(".m3u8") ||
             pathPart.endsWith(".m3u") ||
             pathPart.endsWith(".mpd")
         ) {
             return true
         }
-        if (lower.contains(".m3u8?") || lower.contains(".m3u8&") ||
-            lower.contains("format=m3u8") || lower.contains("type=m3u8")
+        val mime = mimeType?.lowercase().orEmpty()
+        if (mime.contains("mpegurl") || mime.contains("dash+xml") ||
+            mime.contains("mp2t") || mime.contains("mpegts")
         ) {
             return true
         }
-        val mime = mimeType?.lowercase().orEmpty()
-        return mime.contains("mpegurl") || mime.contains("dash+xml")
+        if (lower.contains(".m3u8?") || lower.contains(".m3u8&") ||
+            lower.contains("format=m3u8") || lower.contains("type=m3u8") ||
+            lower.contains("output=m3u8") || lower.contains("output=hls") ||
+            lower.contains("output=mpegts") || lower.contains("type=m3u_plus")
+        ) {
+            return true
+        }
+        // Catch direct live MPEG-TS streams without misclassifying TypeScript assets
+        if (pathPart.endsWith(".ts") && (
+                pathPart.contains("/live/") ||
+                    queryPart.contains("token=") ||
+                    queryPart.contains("stream=") ||
+                    mime.contains("video/")
+                )
+        ) {
+            return true
+        }
+        return false
     }
 
     fun detectStreamFormat(url: String): String {
         val lower = url.lowercase()
+        val pathPart = lower.substringBefore('?')
         return when {
-            lower.contains(".m3u8") -> "M3U8"
+            lower.contains(".m3u8") || lower.contains("output=hls") || lower.contains("format=m3u8") -> "M3U8"
             lower.contains(".mpd") -> "DASH"
+            pathPart.endsWith(".ts") || lower.contains("output=mpegts") -> "TS"
             lower.contains(".m3u") -> "M3U"
             else -> "HLS"
         }

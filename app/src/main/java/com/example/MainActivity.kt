@@ -1,27 +1,38 @@
 package com.example
 
+import android.app.Activity
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Hub
@@ -54,6 +65,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +76,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -307,7 +321,14 @@ private fun StreamPulseApp(
     var editingChannel by remember { mutableStateOf<RestreamChannel?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
-    var showVaultScreen by remember { mutableStateOf(false) }
+    var isBrowserFullscreen by remember { mutableStateOf(false) }
+    var lastBackPressTime by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(uiState.activeTab, uiState.captureSubTab) {
+        if ((uiState.activeTab != AppTab.CAPTURE || uiState.captureSubTab != 0) && isBrowserFullscreen) {
+            isBrowserFullscreen = false
+        }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -324,6 +345,25 @@ private fun StreamPulseApp(
         }
     }
 
+    // Unified app-level Back handler (registered BEFORE child screens so PlayerScreen,
+    // VaultScreen, CloudSourceDetailView, and CaptureScreen WebView history take priority).
+    BackHandler {
+        val handled = viewModel.navigateBack()
+        if (!handled) {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressTime < 2000L) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackPressTime = now
+                Toast.makeText(
+                    context,
+                    "Pressione voltar novamente para sair",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
     val activePlayer = uiState.playerTarget
     if (activePlayer != null) {
         PlayerScreen(
@@ -336,16 +376,15 @@ private fun StreamPulseApp(
         return
     }
 
-    if (showVaultScreen) {
+    if (uiState.isVaultOpen) {
         CyberHudBackdrop {
             VaultScreen(
                 cloudSources = cloudSources,
-                onBack = { showVaultScreen = false },
+                onBack = { viewModel.navigateBack() },
                 onPlayStream = { title, url, category ->
                     viewModel.openPlayer(title, url, category = category, isLive = false)
                 },
                 onInspectUrl = { url ->
-                    showVaultScreen = false
                     viewModel.inspectUrl(url, switchToTab = true)
                 },
                 onShowMessage = viewModel::showMessage,
@@ -357,6 +396,9 @@ private fun StreamPulseApp(
     CyberHudBackdrop {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
+            val hideChrome = isBrowserFullscreen &&
+                uiState.activeTab == AppTab.CAPTURE &&
+                uiState.captureSubTab == 0
 
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -364,7 +406,7 @@ private fun StreamPulseApp(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    if (!useRail) {
+                    if (!useRail && !hideChrome) {
                         Surface(
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
@@ -384,7 +426,12 @@ private fun StreamPulseApp(
                                                 contentDescription = dest.tab.label,
                                             )
                                         },
-                                        label = { Text(dest.tab.label) },
+                                        label = {
+                                            Text(
+                                                text = dest.tab.label,
+                                                maxLines = 1,
+                                            )
+                                        },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.primary,
                                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -403,7 +450,7 @@ private fun StreamPulseApp(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    if (useRail) {
+                    if (useRail && !hideChrome) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                             modifier = Modifier.fillMaxHeight(),
@@ -419,14 +466,75 @@ private fun StreamPulseApp(
                                             contentDescription = dest.tab.label,
                                         )
                                     },
-                                    label = { Text(dest.tab.label) },
+                                    label = { Text(dest.tab.label, maxLines = 1) },
                                     modifier = Modifier.testTag(dest.tag),
                                 )
                             }
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val showInAppBackBar = !hideChrome &&
+                            uiState.canNavigateBack &&
+                            uiState.activeTab != AppTab.DASHBOARD &&
+                            !(uiState.activeTab == AppTab.SOURCE && selectedSource != null) &&
+                            uiState.previousScreenLabel.isNotBlank()
+
+                        AnimatedVisibility(
+                            visible = showInAppBackBar,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Surface(
+                                        onClick = { viewModel.navigateBack() },
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .padding(vertical = 4.dp)
+                                            .testTag("in_app_back_button"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Voltar para ${uiState.previousScreenLabel}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "Voltar para ${uiState.previousScreenLabel}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         when (uiState.activeTab) {
                             AppTab.DASHBOARD -> DashboardScreen(
                                 channels = channels,
@@ -449,7 +557,7 @@ private fun StreamPulseApp(
                                     showChannelDialog = true
                                 },
                                 onOpenImportM3u = { showImportDialog = true },
-                                onOpenVault = { showVaultScreen = true },
+                                onOpenVault = { viewModel.openVault() },
                                 onCheckAll = viewModel::checkAllChannels,
                                 onPlayChannel = { ch ->
                                     viewModel.openPlayer(ch.name, ch.streamUrl, ch.code, ch.category, ch.isLive)
@@ -469,6 +577,8 @@ private fun StreamPulseApp(
                                 browserUrl = uiState.browserUrl,
                                 desktopUa = desktopUa,
                                 isScanningPage = uiState.isScanningPage,
+                                isBrowserFullscreen = isBrowserFullscreen,
+                                cloudSources = cloudSources,
                                 sessionCaptured = uiState.sessionCaptured,
                                 capturedHistory = capturedHistory,
                                 scanMode = uiState.scanMode,
@@ -482,6 +592,7 @@ private fun StreamPulseApp(
                                 scanProgress = uiState.scanProgress,
                                 scanResults = uiState.scanResults,
                                 onSubTabChange = viewModel::selectCaptureSubTab,
+                                onBrowserFullscreenChange = { isBrowserFullscreen = it },
                                 onBrowserUrlChange = viewModel::updateBrowserUrl,
                                 onToggleDesktopUa = viewModel::toggleDesktopUa,
                                 onScanPage = viewModel::scanPageForStreams,
@@ -532,7 +643,7 @@ private fun StreamPulseApp(
                                 onOpenWebsite = { url -> viewModel.openInBrowser(url) },
                                 onDeleteChannel = viewModel::deleteCloudChannel,
                                 onExportAllCatalogMetadata = viewModel::exportFullCatalogMetadata,
-                                onOpenVault = { showVaultScreen = true },
+                                onOpenVault = { viewModel.openVault() },
                                 onSignOut = onSignOut,
                                 onShowMessage = viewModel::showMessage,
                             )
@@ -580,6 +691,7 @@ private fun StreamPulseApp(
                                 onSaveStream = { url, title -> viewModel.requestSaveDialog(url, title) },
                                 onShowMessage = viewModel::showMessage,
                             )
+                        }
                         }
                     }
                 }

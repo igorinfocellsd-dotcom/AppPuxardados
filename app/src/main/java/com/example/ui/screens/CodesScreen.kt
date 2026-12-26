@@ -131,7 +131,7 @@ fun CodesScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 760.dp),
+                    .widthIn(max = 1040.dp),
             ) {
                 Row(
                     modifier = Modifier
